@@ -2538,6 +2538,40 @@ function Get-UninstallEntries {
         Where-Object { "$($_.DisplayName)" -match $Program.detect -and "$($_.Publisher)" -match "$($Program.publisher)" })
 }
 
+# Runs a command in the session of the logged-on user. Per-user programs
+# (OneDrive) install and uninstall inside a profile: their uninstaller only
+# ever uninstalls for the account that runs it, so running it as SYSTEM would
+# clean nothing. The obstacle is the profile, not the rights. Same trick as the
+# popup helper: a task owned by the Users group, started on demand, removed
+# once it has run. No elevation involved, a per-user install needs none.
+function Invoke-InUserSession {
+    param([string]$Exe, [string]$ArgList, [string]$TaskName, [int]$TimeoutSeconds = 300)
+
+    if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) { throw "nobody is logged on" }
+
+    $Action = if ($ArgList) { New-ScheduledTaskAction -Execute $Exe -Argument $ArgList }
+        else { New-ScheduledTaskAction -Execute $Exe }
+    $Principal = New-ScheduledTaskPrincipal -GroupId "S-1-5-32-545" -RunLevel Limited
+    $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    try {
+        Register-ScheduledTask -TaskName $TaskName -Action $Action -Principal $Principal -Settings $Settings -ErrorAction Stop | Out-Null
+        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+
+        $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+        do {
+            Start-Sleep -Seconds 5
+            $State = "$((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State)"
+        } while ($State -eq "Running" -and (Get-Date) -lt $Deadline)
+
+        if ($State -eq "Running") { throw "uninstaller still running after $TimeoutSeconds s" }
+    }
+    finally {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+
 function Remove-Bloatware {
     $Removed = @()
     $Errors = @()
@@ -2585,6 +2619,19 @@ function Remove-Bloatware {
                     if ($Program.process -and (Get-Process -Name $Program.process -ErrorAction SilentlyContinue)) {
                         Stop-Process -Name $Program.process -Force -ErrorAction SilentlyContinue
                         $Changed = $true
+                    }
+
+                    # Disabling is the safety net; `uninstallPerUser` asks for
+                    # the real thing. A prompt on the booth screen is accepted
+                    # (asked 18/11/2026), a half-removed program is not.
+                    if ($Program.uninstallPerUser) {
+                        $Exe, $ArgList = Split-CommandLine $Command
+                        Invoke-InUserSession -Exe $Exe -ArgList $ArgList -TaskName "Photobooth Agent Uninstall"
+                        if (Get-UninstallEntries -Program $Program | Where-Object { $_.PSPath -eq $Entry.PSPath }) {
+                            throw "still installed after its uninstaller ran in the user session"
+                        }
+                        $Removed += $Program.name
+                        continue
                     }
 
                     if ($Changed) { $Removed += "$($Program.name) (disabled)" }
