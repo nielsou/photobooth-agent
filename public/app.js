@@ -414,20 +414,24 @@ function softwareChecks(software) {
 function fontsCheck(fonts) {
   if (!fonts) return null;
   const missing = asList(fonts.missing);
-  if (missing.length === 0) return check(true, "Polices", `${fonts.expected} polices vérifiées le ${formatDate(fonts.checkedAt)}`);
+  if (missing.length === 0) return check(true, "Polices du Drive", `${fonts.expected} polices du dossier Drive installées, vérifié le ${formatDate(fonts.checkedAt)}`);
   const errors = asList(fonts.errors);
   const title = [
     ...(errors.length ? errors.map((e) => `${e.name} : ${e.error}`) : [`Non installées : ${missing.join(", ")}`]),
     `Vérifié le ${formatDate(fonts.checkedAt)}${errors.length ? ", nouvel essai toutes les heures" : ""}`,
   ].join("\n");
-  return check(false, `Polices : ${missing.length} manquante${missing.length > 1 ? "s" : ""}`, title);
+  return check(false, `Polices du Drive : ${missing.length} non installée${missing.length > 1 ? "s" : ""}`, title);
 }
 
 // Windows firewall rules the booth software needs for fotoShare (agent >=
-// 1.53.0): the agent repairs them; a red line means it could not.
+// 1.54.0): the agent repairs them; a red line means it could not, or that the
+// check itself failed (agent >= 1.55.0 reports why).
 function firewallChecks(firewall) {
   if (!firewall) return [];
-  return asList(firewall.apps).map((a) => {
+  if (firewall.error) return [check(false, "Pare-feu : vérification en échec", `${firewall.error}\nVérifié le ${formatDate(firewall.checkedAt)}`)];
+  const apps = asList(firewall.apps);
+  if (apps.length === 0) return [check(null, "Pare-feu : LumaBooth / dslrBooth introuvable", `Vérifié le ${formatDate(firewall.checkedAt)}`)];
+  return apps.map((a) => {
     const errors = asList(a.errors);
     const lastFix = asList(a.lastFix);
     const title = [
@@ -444,32 +448,46 @@ function firewallChecks(firewall) {
 
 // Fonts the dslrBooth / LumaBooth templates of the booth ask for and that it
 // lacks (agent >= 1.53.0), newest templates first. Red when a template saved
-// in the last 30 days needs one (an event being prepared); old templates only
-// get a warning badge, so a font nobody uses any more does not stay red.
+// in the last 30 days needs one (an event being prepared): those fonts are
+// named on the line. Fonts only old templates need do not turn it red (a font
+// nobody uses any more would stay red for ever): named in a note below.
 const RECENT_TEMPLATE_DAYS = 30;
+
+function shortList(names, max = 3) {
+  return names.length > max ? `${names.slice(0, max).join(", ")} +${names.length - max}` : names.join(", ");
+}
 
 function templateFontsCheck(templateFonts) {
   if (!templateFonts) return null;
   const missing = asList(templateFonts.missing);
   const checked = `${templateFonts.templates} modèles vérifiés le ${formatDate(templateFonts.checkedAt)}`;
-  if (missing.length === 0) return check(true, "Polices des modèles", checked);
+  if (missing.length === 0) return check(true, "Polices des modèles", `Toutes les polices des modèles sont installées\n${checked}`);
 
   const since = Date.now() - RECENT_TEMPLATE_DAYS * 86400000;
-  const recent = missing.some((m) => asList(m.templates).some((t) => Date.parse(t.savedAt) >= since));
-  const names = missing.map((m) => m.font).join(", ");
+  const isRecent = (m) => asList(m.templates).some((t) => Date.parse(t.savedAt) >= since);
+  const recent = missing.filter(isRecent);
+  const old = missing.filter((m) => !isRecent(m));
+
+  const describe = (m) => {
+    const templates = asList(m.templates).map((t) => `  ${t.name} (enregistré le ${formatDate(t.savedAt)})`);
+    const more = m.count > templates.length ? [`  … et ${m.count - templates.length} autre(s)`] : [];
+    return [`${m.font} : ${m.count} modèle${m.count > 1 ? "s" : ""}`, ...templates, ...more].join("\n");
+  };
   const title = [
-    ...missing.map((m) => {
-      const templates = asList(m.templates).map((t) => `  ${t.name} (${formatDate(t.savedAt)})`);
-      const more = m.count > templates.length ? [`  … et ${m.count - templates.length} autre(s)`] : [];
-      return [`${m.font} : ${m.count} modèle${m.count > 1 ? "s" : ""}`, ...templates, ...more].join("\n");
-    }),
-    "Ajouter la police au dossier Drive des polices (installée au prochain démarrage), ou changer la police du modèle.",
+    ...(recent.length ? [`Polices absentes de la borne, utilisées par des modèles récents (moins de ${RECENT_TEMPLATE_DAYS} jours) :`, ...recent.map(describe), ""] : []),
+    ...(old.length ? [`Polices absentes, utilisées seulement par des modèles de plus de ${RECENT_TEMPLATE_DAYS} jours (sans conséquence sauf si on les réutilise) :`, ...old.map(describe), ""] : []),
+    "À faire : ajouter la police au dossier Drive des polices (installée au prochain démarrage), ou changer la police dans le modèle.",
     checked,
   ].join("\n");
 
-  return recent
-    ? check(false, `Modèles : ${names} manquante${missing.length > 1 ? "s" : ""}`, title)
-    : check(true, "Polices des modèles", title, badge(`${missing.length} absente${missing.length > 1 ? "s" : ""} (anciens modèles)`, "warn"));
+  const oldNote = old.length
+    ? el("div", { class: "hint", title }, `Anciens modèles (+${RECENT_TEMPLATE_DAYS} j) : ${old.length} police${old.length > 1 ? "s" : ""} absente${old.length > 1 ? "s" : ""} (${shortList(old.map((m) => m.font))})`)
+    : null;
+  const extra = oldNote ? [oldNote] : [];
+
+  return recent.length
+    ? check(false, `Police absente : ${shortList(recent.map((m) => m.font))}`, title, ...extra)
+    : check(true, "Polices des modèles récents", title, ...extra);
 }
 
 // The booth type's printer plugged in but without a print queue (agent

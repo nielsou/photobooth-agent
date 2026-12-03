@@ -3705,7 +3705,15 @@ while ($true) {
     if ((Get-Date) -ge $NextFirewallCheck) {
         $NextFirewallCheck = (Get-Date).AddMinutes(10)
         try { Update-BoothFirewall }
-        catch { Write-Log "Firewall check error: $($_.Exception.Message)" }
+        catch {
+            Write-Log "Firewall check error: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+            # Shown on the dashboard: a check that fails must not just vanish.
+            $FirewallStatus = [PSCustomObject]@{
+                apps      = @()
+                error     = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+                checkedAt = (Get-Date).ToUniversalTime().ToString("o")
+            }
+        }
     }
 
     # Welcome video the booth software had open when it was copied (file in
