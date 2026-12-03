@@ -423,6 +423,25 @@ function fontsCheck(fonts) {
   return check(false, `Polices : ${missing.length} manquante${missing.length > 1 ? "s" : ""}`, title);
 }
 
+// Windows firewall rules the booth software needs for fotoShare (agent >=
+// 1.53.0): the agent repairs them; a red line means it could not.
+function firewallChecks(firewall) {
+  if (!firewall) return [];
+  return asList(firewall.apps).map((a) => {
+    const errors = asList(a.errors);
+    const lastFix = asList(a.lastFix);
+    const title = [
+      a.exe,
+      ...errors.map((e) => `Erreur : ${e}`),
+      ...(lastFix.length ? [`Réparé le ${formatDate(a.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
+      `Vérifié le ${formatDate(firewall.checkedAt)}, toutes les 10 min`,
+    ].join("\n");
+    return errors.length
+      ? check(false, `Pare-feu ${a.app} : non réparé`, title)
+      : check(true, `Pare-feu ${a.app}`, title, ...(lastFix.length ? [badge("réparé", "warn")] : []));
+  });
+}
+
 // Fonts the dslrBooth / LumaBooth templates of the booth ask for and that it
 // lacks (agent >= 1.53.0), newest templates first. Red when a template saved
 // in the last 30 days needs one (an event being prepared); old templates only
@@ -665,6 +684,7 @@ function programsCell(s) {
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
     fontsCheck(s.fonts),
     templateFontsCheck(s.templateFonts),
+    ...firewallChecks(s.firewall),
     ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),

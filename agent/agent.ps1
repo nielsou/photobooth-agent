@@ -535,6 +535,7 @@ function Get-AgentStatus {
         arduino           = $Arduino
         fonts             = $FontsStatus
         templateFonts     = $TemplateFontsStatus
+        firewall          = $FirewallStatus
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
         lights            = $(Get-LightsState -Arduino $Arduino)
@@ -1356,6 +1357,109 @@ function Test-TemplateFonts {
 
     if ($script:TemplateFontsStatus.missing.Count) {
         Write-Log "Template fonts missing: $(($script:TemplateFontsStatus.missing | ForEach-Object { "$($_.font) ($($_.count) templates)" }) -join ', ')"
+    }
+}
+
+# --------------------------------------------------
+# FIREWALL
+# --------------------------------------------------
+
+# LumaBooth / dslrBooth serve the fotoShare app (guests' phones) over the
+# local network. At start they check the Windows firewall (WebServer in
+# dslrBooth.exe 7.49): unless a profile is disabled, an inbound, enabled,
+# allow rule named "<App>.exe" or "<App>" must cover the active profile,
+# otherwise they ask on the booth screen to configure it, and "Oui" runs
+# netsh as administrator, which a booth account cannot do. That is what a
+# booth on a client's Wi-Fi shows: Windows files an unknown network as
+# Public, and the rule Windows made at the first launch covers Private only
+# (photobooth fleet, 2026-12-03). The agent (SYSTEM) does what the software
+# would: those rules allow every profile, "<App>.exe" is created when there
+# is none. An enabled inbound rule blocking the exe (Windows makes one when
+# its own prompt is cancelled) wins over any allow rule: it is disabled.
+$FirewallStatus = $null
+$NET_FW_RULE_DIR_IN = 1
+$NET_FW_ACTION_BLOCK = 0
+$NET_FW_ACTION_ALLOW = 1
+$NET_FW_PROFILE2_ALL = 0x7FFFFFFF
+
+function Update-BoothFirewall {
+
+    $Policy = New-Object -ComObject HNetCfg.FwPolicy2
+    $Apps = @()
+
+    foreach ($App in @("LumaBooth", "dslrBooth")) {
+        $Exe = @(Get-BoothExePaths -App $App | Where-Object { Test-Path -Path $_ -PathType Leaf }) | Select-Object -First 1
+        if (-not $Exe) { continue }
+        $Exe = (Get-Item $Exe).FullName
+
+        $Actions = @()
+        $Errors = @()
+        $Rules = @($Policy.Rules)
+        $Named = @($Rules | Where-Object { $_.Direction -eq $NET_FW_RULE_DIR_IN -and ($_.Name -eq "$App.exe" -or $_.Name -eq $App) })
+
+        foreach ($Rule in $Named) {
+            # A rule for another path (software reinstalled elsewhere) passes
+            # the software's own check but lets nothing through.
+            $OtherExe = $Rule.ApplicationName -and [Environment]::ExpandEnvironmentVariables("$($Rule.ApplicationName)") -ne $Exe
+            if ($Rule.Enabled -and $Rule.Action -eq $NET_FW_ACTION_ALLOW -and ($Rule.Profiles -band 7) -eq 7 -and -not $OtherExe) { continue }
+            try {
+                if ($OtherExe) { $Rule.ApplicationName = $Exe }
+                $Rule.Profiles = $NET_FW_PROFILE2_ALL
+                $Rule.Action = $NET_FW_ACTION_ALLOW
+                $Rule.Enabled = $true
+                $Actions += "rule '$($Rule.Name)' set to allow $(Split-Path $Exe -Leaf) on every profile"
+            }
+            catch { $Errors += "rule '$($Rule.Name)': $($_.Exception.Message)" }
+        }
+
+        if (-not $Named.Count) {
+            try {
+                $Rule = New-Object -ComObject HNetCfg.FWRule
+                $Rule.Name = "$App.exe"
+                $Rule.Description = "Photobooth agent: fotoShare access to $App"
+                $Rule.ApplicationName = $Exe
+                $Rule.Direction = $NET_FW_RULE_DIR_IN
+                $Rule.Action = $NET_FW_ACTION_ALLOW
+                $Rule.Profiles = $NET_FW_PROFILE2_ALL
+                $Rule.Enabled = $true
+                $Policy.Rules.Add($Rule)
+                $Actions += "rule '$App.exe' created"
+            }
+            catch { $Errors += "create '$App.exe': $($_.Exception.Message)" }
+        }
+
+        foreach ($Rule in $Rules | Where-Object { $_.Enabled -and $_.Direction -eq $NET_FW_RULE_DIR_IN -and $_.Action -eq $NET_FW_ACTION_BLOCK -and $_.ApplicationName }) {
+            if ([Environment]::ExpandEnvironmentVariables("$($Rule.ApplicationName)") -ne $Exe) { continue }
+            try {
+                $Rule.Enabled = $false
+                $Actions += "block rule '$($Rule.Name)' disabled"
+            }
+            catch { $Errors += "block rule '$($Rule.Name)': $($_.Exception.Message)" }
+        }
+
+        foreach ($Action in $Actions) { Write-Log "Firewall ($App): $Action" }
+        foreach ($Err in $Errors) { Write-Log "Firewall error ($App): $Err" }
+
+        $Apps += [PSCustomObject]@{
+            app     = $App
+            exe     = $Exe
+            ok      = ($Errors.Count -eq 0)
+            actions = $Actions
+            errors  = $Errors
+        }
+    }
+
+    # Kept from one check to the next: the dashboard shows the last repair.
+    $Previous = @{}
+    foreach ($Old in @($script:FirewallStatus.apps)) { if ($Old.app) { $Previous[$Old.app] = $Old } }
+
+    $script:FirewallStatus = [PSCustomObject]@{
+        apps      = @($Apps | ForEach-Object {
+            $Last = $Previous[$_.app]
+            $_ | Add-Member -NotePropertyName fixedAt -NotePropertyValue $(if ($_.actions.Count) { (Get-Date).ToUniversalTime().ToString("o") } elseif ($Last) { $Last.fixedAt } else { $null }) -PassThru |
+                Add-Member -NotePropertyName lastFix -NotePropertyValue $(if ($_.actions.Count) { $_.actions } elseif ($Last) { $Last.lastFix } else { @() }) -PassThru
+        })
+        checkedAt = (Get-Date).ToUniversalTime().ToString("o")
     }
 }
 
@@ -3417,6 +3521,7 @@ $NextSetupTry = Get-Date
 $NextUntypedCheck = Get-Date
 $NextFontsRetry = (Get-Date).AddHours(1)
 $NextTemplateFontsCheck = Get-Date
+$NextFirewallCheck = Get-Date
 $TemplateFontsNoWaitAfter = (Get-Date).AddMinutes(10)
 $NextVideoRetry = (Get-Date).AddMinutes(15)
 $NextPrinterRepair = Get-Date
@@ -3592,6 +3697,15 @@ while ($true) {
         $NextTemplateFontsCheck = (Get-Date).AddMinutes(10)
         try { Test-TemplateFonts }
         catch { Write-Log "Template fonts check error: $($_.Exception.Message)" }
+    }
+
+    # Firewall rules of the booth software, at start then every 10 minutes:
+    # local only and quick, and a rule can be undone (Windows' own prompt
+    # cancelled, software reinstalled at another path) at any time.
+    if ((Get-Date) -ge $NextFirewallCheck) {
+        $NextFirewallCheck = (Get-Date).AddMinutes(10)
+        try { Update-BoothFirewall }
+        catch { Write-Log "Firewall check error: $($_.Exception.Message)" }
     }
 
     # Welcome video the booth software had open when it was copied (file in

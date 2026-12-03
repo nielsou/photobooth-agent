@@ -160,6 +160,18 @@ files (`C:\Windows\Fonts` + each profile's own fonts), so a font just installed 
 at once. The dashboard shows it red when a template saved in the last 30 days needs it,
 a warning badge when only old templates do.
 
+### Firewall (fotoShare)
+
+LumaBooth / dslrBooth serve the fotoShare app over the local network and check the
+Windows firewall at start (`WebServer` in `dslrBooth.exe`): unless a profile is
+disabled, an inbound, enabled, allow rule named `<App>.exe` or `<App>` must cover the
+active profile, otherwise they ask on the booth screen, and "Oui" needs an admin. A
+client's Wi-Fi is usually filed as Public while the rule Windows made at the first
+launch covers one profile only. Every 10 minutes (agent >= 1.54.0) the agent sets
+those rules to allow the installed exe on every profile, creates `<App>.exe` when there
+is none, and disables enabled inbound block rules for the exe (Windows makes one when
+its own prompt is cancelled; a block always wins). Dashboard: `firewall.apps`.
+
 ### Printer drivers
 
 `lib/printer-alerts.js` (`PRINTER_DRIVERS`) lists the printer drivers each booth type

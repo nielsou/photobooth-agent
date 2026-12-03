@@ -67,6 +67,13 @@ const booths = {
           ],
           checkedAt: now,
         },
+        firewall: {
+          apps: [
+            { app: "LumaBooth", exe: "C:\\Program Files\\dslrBooth\\LumaBooth.exe", ok: true, actions: [], errors: [], fixedAt: now, lastFix: ["rule 'LumaBooth' set to allow LumaBooth.exe on every profile"] },
+            { app: "dslrBooth", exe: "C:\\Program Files\\dslrBooth\\dslrBooth.exe", ok: false, actions: [], errors: ["rule 'dslrBooth': Access is denied."], fixedAt: null, lastFix: null },
+          ],
+          checkedAt: now,
+        },
         printerSetup: [
           { driver: "DP-DS620", hardwareId: "USBPRINT\\Dai_Nippon_Printing_C84D", device: "DP-DS620", port: "USB001", problemCode: 28, queue: null, others: [] },
           { driver: "DP-QW410", hardwareId: "USBPRINT\\X", device: null, port: null, problemCode: null, queue: null,
