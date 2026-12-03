@@ -980,7 +980,13 @@ function Find-PrinterAlert {
         $Empty = $Device.mediaRemaining -eq 0
 
         foreach ($Alert in $script:PrinterAlerts) {
-            if ($null -ne $Code -and @($Alert.codes) -contains $Code) { return @{ Alert = $Alert; Device = $Device } }
+            if ($null -ne $Code -and @($Alert.codes) -contains $Code) {
+                # withPrintsLeft: only while the printer still counts prints
+                # (a "ribbon end" with paper left is a broken ribbon; at 0 the
+                # kit is finished and the next alert listing the code shows).
+                if ($Alert.withPrintsLeft -and -not ($Device.mediaRemaining -gt 0)) { continue }
+                return @{ Alert = $Alert; Device = $Device }
+            }
         }
 
         foreach ($Alert in $script:PrinterAlerts) {

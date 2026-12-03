@@ -980,7 +980,7 @@ for (const button of document.querySelectorAll("#tabs button")) {
 function triggerLabels(alert) {
   if (alert.id === "camera") return ["Appareil photo du booth non détecté pendant ~1 min (dslrBooth lancé)"];
   const labels = asList(alert.codes).map((code) => {
-    return `${dnpLabel(code)} (${code})`;
+    return `${dnpLabel(code)} (${code})${alert.withPrintsLeft ? ", avec des tirages restants (agent ≥ 1.56.0)" : ""}`;
   });
   if (alert.whenLow) labels.push(`${alert.whenLow} tirages restants ou moins, sans erreur : pastille avec le nombre, sans popup (un appui l'ouvre)`);
   if (alert.whenEmpty) labels.push("0 tirage restant");
