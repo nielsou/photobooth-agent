@@ -660,10 +660,18 @@ function autoLogonCheck(autoLogon) {
     return check(false, "Session auto : mot de passe demandé au démarrage",
       `Après une coupure de courant, la borne resterait sur l'écran de connexion : configurer l'ouverture de session automatique (Autologon)\n${when}`);
   }
+  // Not configured. A desktop within 3 min of power-on only suggests a user
+  // without a password: a password typed quickly looks the same (photobooth22,
+  // 2026-12-03, shown green "sans mot de passe" while it asked for one).
   if (!autoLogon.enabled) {
-    return seen && seen.unattended
-      ? check(true, "Session auto (sans mot de passe)", `Windows ouvre la session seul\n${when}`)
-      : check(null, "Session auto : désactivée", "Pas encore vérifié : l'agent le voit au prochain démarrage de la borne");
+    return check(null, "Session auto : non configurée",
+      [
+        seen && seen.unattended
+          ? "Au dernier démarrage le bureau est apparu vite : soit le compte n'a pas de mot de passe, soit quelqu'un l'a tapé"
+          : "Pas encore vérifié au démarrage",
+        "L'agent configure la session auto (et retire le mot de passe du compte) sur les bornes qui ont un type de borne",
+        when,
+      ].filter(Boolean).join("\n"));
   }
   if (!autoLogon.domainOk) return check(false, `Session auto : ancien nom (${autoLogon.domain})`, "Corrigé par l'agent : sans mot de passe au démarrage suivant");
   // 1.45.0: the booth account has no password at all, so nothing can go stale.
