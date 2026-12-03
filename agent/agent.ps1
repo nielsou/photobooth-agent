@@ -3662,7 +3662,16 @@ while ($true) {
                 catch { Write-Log "Kiosk settings error: $($_.Exception.Message)" }
 
                 try { Remove-Bloatware }
-                catch { Write-Log "Apps removal error: $($_.Exception.Message)" }
+                catch {
+                    Write-Log "Apps removal error: $($_.Exception.Message)"
+                    # A cleanup that failed as a whole (apps list unreadable...)
+                    # removed nothing: shown, not mistaken for a clean booth.
+                    $CleanupStatus = [PSCustomObject]@{
+                        at      = (Get-Date).ToUniversalTime().ToString("o")
+                        removed = @()
+                        errors  = @("cleanup failed: $($_.Exception.Message)")
+                    }
+                }
 
                 try { Update-Chrome }
                 catch { Write-Log "Chrome update error: $($_.Exception.Message)" }
