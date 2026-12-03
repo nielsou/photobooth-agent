@@ -423,6 +423,36 @@ function fontsCheck(fonts) {
   return check(false, `Polices : ${missing.length} manquante${missing.length > 1 ? "s" : ""}`, title);
 }
 
+// Fonts the dslrBooth / LumaBooth templates of the booth ask for and that it
+// lacks (agent >= 1.53.0), newest templates first. Red when a template saved
+// in the last 30 days needs one (an event being prepared); old templates only
+// get a warning badge, so a font nobody uses any more does not stay red.
+const RECENT_TEMPLATE_DAYS = 30;
+
+function templateFontsCheck(templateFonts) {
+  if (!templateFonts) return null;
+  const missing = asList(templateFonts.missing);
+  const checked = `${templateFonts.templates} modèles vérifiés le ${formatDate(templateFonts.checkedAt)}`;
+  if (missing.length === 0) return check(true, "Polices des modèles", checked);
+
+  const since = Date.now() - RECENT_TEMPLATE_DAYS * 86400000;
+  const recent = missing.some((m) => asList(m.templates).some((t) => Date.parse(t.savedAt) >= since));
+  const names = missing.map((m) => m.font).join(", ");
+  const title = [
+    ...missing.map((m) => {
+      const templates = asList(m.templates).map((t) => `  ${t.name} (${formatDate(t.savedAt)})`);
+      const more = m.count > templates.length ? [`  … et ${m.count - templates.length} autre(s)`] : [];
+      return [`${m.font} : ${m.count} modèle${m.count > 1 ? "s" : ""}`, ...templates, ...more].join("\n");
+    }),
+    "Ajouter la police au dossier Drive des polices (installée au prochain démarrage), ou changer la police du modèle.",
+    checked,
+  ].join("\n");
+
+  return recent
+    ? check(false, `Modèles : ${names} manquante${missing.length > 1 ? "s" : ""}`, title)
+    : check(true, "Polices des modèles", title, badge(`${missing.length} absente${missing.length > 1 ? "s" : ""} (anciens modèles)`, "warn"));
+}
+
 // The booth type's printer plugged in but without a print queue (agent
 // repairs it), or a plugged-in printer its driver does not know (agent >=
 // 1.39.0), or seen on USB but never enumerated as a printer by Windows (agent
@@ -634,6 +664,7 @@ function programsCell(s) {
     ...softwareChecks(s.software),
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
     fontsCheck(s.fonts),
+    templateFontsCheck(s.templateFonts),
     ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),

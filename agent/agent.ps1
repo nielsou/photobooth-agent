@@ -534,6 +534,7 @@ function Get-AgentStatus {
         network           = $Network
         arduino           = $Arduino
         fonts             = $FontsStatus
+        templateFonts     = $TemplateFontsStatus
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
         lights            = $(Get-LightsState -Arduino $Arduino)
@@ -1249,6 +1250,112 @@ function Install-Fonts {
         missing   = $Missing
         errors    = $FontErrors
         checkedAt = (Get-Date).ToUniversalTime().ToString("o")
+    }
+}
+
+# --------------------------------------------------
+# TEMPLATE FONTS
+# --------------------------------------------------
+
+# Fonts the dslrBooth / LumaBooth templates of this PC ask for
+# (FontName="..." in each Templates\<id>\template.xml) that no installed font
+# provides, so that a missing font shows on the dashboard before the event
+# instead of as a warning on the booth screen.
+# Same rule as dslrBooth (TemplateManager, dslrBooth.Core.dll 7.49): its list
+# is the WPF family names of Fonts.SystemFontFamilies, in a Dictionary with
+# the default comparer, so the name must match exactly, case included: a
+# template asking for "HelveticaNeue" is not satisfied by a font whose family
+# is "Helvetica Neue". Installed fonts are read from the font files themselves
+# (C:\Windows\Fonts and each profile's own fonts), not from this process's
+# font list, which only changes when it restarts: a font the agent has just
+# installed counts at once.
+$TemplateFontsStatus = $null
+$FontFileFamilies = @{}   # "path|size|date" -> family names, kept between checks
+
+Add-Type -AssemblyName PresentationCore -ErrorAction SilentlyContinue
+
+function Get-FontFileFamilies {
+    param([IO.FileInfo]$File)
+
+    $Key = "$($File.FullName)|$($File.Length)|$($File.LastWriteTimeUtc.Ticks)"
+    if ($script:FontFileFamilies.ContainsKey($Key)) { return $script:FontFileFamilies[$Key] }
+
+    $Names = New-Object System.Collections.Generic.List[string]
+
+    # WPF family names (what dslrBooth lists), every language. Not the GDI
+    # names (e.g. "Helvetica Neue UltraLight"): dslrBooth never sees them.
+    try {
+        foreach ($Family in [Windows.Media.Fonts]::GetFontFamilies($File.FullName)) {
+            foreach ($Name in $Family.FamilyNames.Values) { $Names.Add("$Name".Trim()) }
+        }
+    }
+    catch { }
+
+    $script:FontFileFamilies[$Key] = $Names.ToArray()
+    return $script:FontFileFamilies[$Key]
+}
+
+function Test-TemplateFonts {
+
+    $Installed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $Dirs = @($FontsDir) + @(Get-ChildItem -Path "$UsersRoot\*\AppData\Local\Microsoft\Windows\Fonts" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+
+    foreach ($Dir in $Dirs) {
+        foreach ($File in Get-ChildItem -Path $Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(ttf|otf|ttc)$' }) {
+            foreach ($Name in Get-FontFileFamilies -File $File) { [void]$Installed.Add($Name) }
+        }
+    }
+
+    # Every Windows has Arial: without it, the font files could not be read
+    # (WPF unavailable to this account?), and every template font would show
+    # as missing. Nothing reported rather than a false alarm on every booth.
+    if (-not $Installed.Contains("Arial")) {
+        $script:TemplateFontsStatus = $null
+        throw "installed fonts unreadable ($($Installed.Count) families read)"
+    }
+
+    # Most recent templates first: the event being prepared comes first.
+    # "*Booth": dslrBooth's folder, and LumaBooth's should it have its own.
+    $Templates = @(Get-ChildItem -Path "$UsersRoot\*\AppData\Roaming\*Booth\Templates\*\template.xml" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending)
+
+    $Missing = [ordered]@{}
+
+    foreach ($File in $Templates) {
+        try { $Xml = [IO.File]::ReadAllText($File.FullName) }
+        catch { continue }
+
+        $Name = [Net.WebUtility]::HtmlDecode([regex]::Match($Xml, '<Template\b[^>]*?\sName="([^"]*)"').Groups[1].Value)
+        if (-not $Name) { $Name = $File.Directory.Name }
+
+        $Fonts = @([regex]::Matches($Xml, '\sFontName="([^"]+)"') |
+            ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value).Trim() } |
+            Where-Object { $_ } |
+            Sort-Object -Unique)
+
+        foreach ($Font in $Fonts) {
+            if ($Installed.Contains($Font)) { continue }
+            if (-not $Missing.Contains($Font)) { $Missing[$Font] = New-Object System.Collections.Generic.List[object] }
+            $Missing[$Font].Add([PSCustomObject]@{ name = $Name; savedAt = $File.LastWriteTimeUtc.ToString("o") })
+        }
+    }
+
+    # Capped (the heartbeat is limited to 64 KB): 20 fonts, 5 templates each,
+    # the fonts of the most recent templates first.
+    $script:TemplateFontsStatus = [PSCustomObject]@{
+        templates = $Templates.Count
+        missing   = @(foreach ($Font in @($Missing.Keys) | Select-Object -First 20) {
+            [PSCustomObject]@{
+                font      = $Font
+                count     = $Missing[$Font].Count
+                templates = @($Missing[$Font] | Select-Object -First 5)
+            }
+        })
+        checkedAt = (Get-Date).ToUniversalTime().ToString("o")
+    }
+
+    if ($script:TemplateFontsStatus.missing.Count) {
+        Write-Log "Template fonts missing: $(($script:TemplateFontsStatus.missing | ForEach-Object { "$($_.font) ($($_.count) templates)" }) -join ', ')"
     }
 }
 
@@ -3309,6 +3416,8 @@ $NextConfigCheck = (Get-Date).AddMinutes(1)
 $NextSetupTry = Get-Date
 $NextUntypedCheck = Get-Date
 $NextFontsRetry = (Get-Date).AddHours(1)
+$NextTemplateFontsCheck = Get-Date
+$TemplateFontsNoWaitAfter = (Get-Date).AddMinutes(10)
 $NextVideoRetry = (Get-Date).AddMinutes(15)
 $NextPrinterRepair = Get-Date
 
@@ -3473,6 +3582,16 @@ while ($true) {
         $NextFontsRetry = (Get-Date).AddHours(1)
         try { Install-Fonts; Save-SetupStatus }
         catch { Write-Log "Fonts retry error: $($_.Exception.Message)" }
+    }
+
+    # Fonts the templates ask for and this PC lacks, every 10 minutes (a
+    # template made for tonight's event shows within 10 minutes). After the
+    # Drive fonts are installed, so that they count; at the latest 10 minutes
+    # after the agent started, should Drive stay unreachable.
+    if ((Get-Date) -ge $NextTemplateFontsCheck -and ($SetupDone.fonts -or (Get-Date) -ge $TemplateFontsNoWaitAfter)) {
+        $NextTemplateFontsCheck = (Get-Date).AddMinutes(10)
+        try { Test-TemplateFonts }
+        catch { Write-Log "Template fonts check error: $($_.Exception.Message)" }
     }
 
     # Welcome video the booth software had open when it was copied (file in

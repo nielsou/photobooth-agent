@@ -150,6 +150,16 @@ when Windows lets it. A registry entry belonging to another file (e.g. the syste
 name. Each failure is reported with its reason (`fonts.errors`, dashboard tooltip) and
 retried every hour (agent >= 1.39.0).
 
+Template fonts (agent >= 1.53.0): every 10 minutes the agent reads the `FontName` of
+every dslrBooth / LumaBooth template on the PC (`AppData\Roaming\*Booth\Templates\<id>\template.xml`,
+all profiles) and reports those no installed font provides (`templateFonts`, newest
+templates first). Same rule as dslrBooth itself (`TemplateManager` in `dslrBooth.Core.dll`):
+the WPF family name must match exactly, case included, so `HelveticaNeue` is *not*
+provided by a font whose family is `Helvetica Neue`. Installed fonts are read from the
+files (`C:\Windows\Fonts` + each profile's own fonts), so a font just installed counts
+at once. The dashboard shows it red when a template saved in the last 30 days needs it,
+a warning badge when only old templates do.
+
 ### Printer drivers
 
 `lib/printer-alerts.js` (`PRINTER_DRIVERS`) lists the printer drivers each booth type

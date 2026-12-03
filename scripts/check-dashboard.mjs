@@ -59,6 +59,14 @@ const booths = {
         network: { type: "wifi", name: "Salle", signal: 35, latencyMs: 220, packetLoss: 33, failedHeartbeats: 1 },
         arduino: [{ name: "USB-SERIAL CH340 (COM7)", com: "COM7", usbId: "VID_1A86&PID_7523", present: true, driverMissing: false }],
         fonts: { expected: 23, missing: ["Amarillo.ttf", "gabriola.ttf"], errors: [{ name: "gabriola.ttf", error: "Access denied" }], checkedAt: now },
+        templateFonts: {
+          templates: 591,
+          missing: [
+            { font: "HelveticaNeue", count: 20, templates: [{ name: "20261203F111126-26", savedAt: now }, { name: "20260623_F260526-62", savedAt: "2026-06-18T22:12:25.000Z" }] },
+            { font: "Old Font", count: 1, templates: [{ name: "2024 wedding", savedAt: "2024-05-01T10:00:00.000Z" }] },
+          ],
+          checkedAt: now,
+        },
         printerSetup: [
           { driver: "DP-DS620", hardwareId: "USBPRINT\\Dai_Nippon_Printing_C84D", device: "DP-DS620", port: "USB001", problemCode: 28, queue: null, others: [] },
           { driver: "DP-QW410", hardwareId: "USBPRINT\\X", device: null, port: null, problemCode: null, queue: null,
