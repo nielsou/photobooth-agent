@@ -2777,6 +2777,9 @@ function Invoke-InUserSession {
         } while ($State -eq "Running" -and (Get-Date) -lt $Deadline)
 
         if ($State -eq "Running") { throw "uninstaller still running after $TimeoutSeconds s" }
+
+        # Exit code of what ran, for the error shown when it did not work.
+        return "$((Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction SilentlyContinue).LastTaskResult)"
     }
     finally {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -2837,9 +2840,18 @@ function Remove-Bloatware {
                     # (asked 18/11/2026), a half-removed program is not.
                     if ($Program.uninstallPerUser) {
                         $Exe, $ArgList = Split-CommandLine $Command
-                        Invoke-InUserSession -Exe $Exe -ArgList $ArgList -TaskName "Photobooth Agent Uninstall"
+                        $ExitCode = Invoke-InUserSession -Exe $Exe -ArgList $ArgList -TaskName "Photobooth Agent Uninstall"
+
+                        # The uninstaller may return at once and go on in the
+                        # background (agent 1.52.0 checked right away and
+                        # reported OneDrive "still installed"): give it 2 min,
+                        # as the machine-wide uninstallers below.
+                        $Deadline = (Get-Date).AddMinutes(2)
+                        while ((Get-UninstallEntries -Program $Program | Where-Object { $_.PSPath -eq $Entry.PSPath }) -and (Get-Date) -lt $Deadline) {
+                            Start-Sleep -Seconds 5
+                        }
                         if (Get-UninstallEntries -Program $Program | Where-Object { $_.PSPath -eq $Entry.PSPath }) {
-                            throw "still installed after its uninstaller ran in the user session"
+                            throw "still installed 2 min after its uninstaller ran in the user session (exit code $($ExitCode), $Exe $ArgList)"
                         }
                         $Removed += $Program.name
                         continue
