@@ -2864,11 +2864,14 @@ function Remove-Bloatware {
                 $Exe, $ArgList = Split-CommandLine $Command
                 $Process = if ($ArgList) { Start-Process -FilePath $Exe -ArgumentList $ArgList -PassThru -WindowStyle Hidden }
                     else { Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden }
-                if (-not $Process.WaitForExit(300000)) { throw "uninstaller still running after 5 min" }
+                # `waitMinutes` (booth-config) for the long ones: removing
+                # Office takes well over the usual 5 + 2 minutes.
+                $WaitMinutes = if ($Program.waitMinutes) { [int]$Program.waitMinutes } else { 2 }
+                if (-not $Process.WaitForExit([Math]::Max(5, $WaitMinutes) * 60000)) { throw "uninstaller still running after $([Math]::Max(5, $WaitMinutes)) min" }
 
                 # Some uninstallers (NSIS: TeamViewer) hand over to a copy of
                 # themselves and return at once: give them 2 min to finish.
-                $Deadline = (Get-Date).AddMinutes(2)
+                $Deadline = (Get-Date).AddMinutes($WaitMinutes)
                 while ((Get-UninstallEntries -Program $Program | Where-Object { $_.PSPath -eq $Entry.PSPath }) -and (Get-Date) -lt $Deadline) {
                     Start-Sleep -Seconds 5
                 }
