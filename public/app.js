@@ -1034,6 +1034,48 @@ function flagUnknownCodes(codes) {
   button.classList.toggle("warn", n > 0);
 }
 
+// Paper / ribbon end episodes (1100, 1200, 1500), newest first, with the
+// prints the printer counted then and once back to normal. Collected since
+// 2026-12-04 to see whether a 1200 with a few prints left is a counter
+// running behind at the end of a kit (then the "ribbon" popup shows where
+// "no paper" was meant) or a real ribbon problem (plenty left).
+const KIT_END_SUSPECT = 10;
+
+function mediaEndsCard(episodes) {
+  const rows = asList(episodes).map((e) => {
+    const left = Number.isInteger(e.remaining) ? e.remaining : null;
+    const popup = e.code === 1200 && left > 0 ? "Problème de ruban d'encre"
+      : e.code === 1500 ? "Papier et ruban différents" : "Plus de papier photo";
+    const reading = e.code !== 1200 ? ""
+      : left === null ? "compteur inconnu"
+      : left === 0 ? "fin de kit"
+      : left < KIT_END_SUSPECT ? "fin de kit probable, compteur en retard ?"
+      : "problème de ruban (bourrage, cassé)";
+    const after = e.endedAt
+      ? `${Number.isInteger(e.remainingAfter) ? `${e.remainingAfter} tirages` : "?"} le ${formatDate(e.endedAt)}`
+      : "en cours";
+    return el("tr", {},
+      el("td", {}, formatDate(e.at)),
+      el("td", {}, e.boothId),
+      el("td", {}, `${dnpLabel(e.code)} (${e.code})${e.model ? ` · ${e.model}` : ""}`),
+      el("td", {}, left === null ? "?" : String(left)),
+      el("td", {}, popup),
+      el("td", {}, after),
+      el("td", { class: "hint" }, reading),
+    );
+  });
+  return el("article", { class: "config-card" },
+    el("h2", {}, "Fins de papier / ruban"),
+    el("p", { class: "hint" }, "Chaque fin de papier (1100), fin de ruban (1200) ou papier et ruban différents (1500), avec les tirages que l'imprimante comptait à ce moment et une fois revenue à la normale (proche de la taille du kit : kit changé). Une fin de ruban avec quelques tirages restants seulement est sans doute la fin du kit, compteur en retard."),
+    rows.length === 0 ? el("p", { class: "hint" }, "Aucun épisode depuis le 04/12/2026.") : el("div", { class: "table-wrap" },
+      el("table", {},
+        el("thead", {}, el("tr", {}, ...["Quand", "Booth", "Code", "Tirages restants", "Popup", "Après", "Lecture"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...rows),
+      ),
+    ),
+  );
+}
+
 // Every DNP code ever reported by a booth; unknown ones need identifying.
 // Popup a printer status code shows on the booth screen (same for every
 // printer booth type): the first alert listing the code, else the "any other
@@ -1280,7 +1322,7 @@ async function loadConfig() {
     const [data, boothsData] = await Promise.all([api("/api/printer-alerts"), api("/api/booths")]);
     dnpCodes = data.dnpCodes || dnpCodes;
     brightnessRange = boothsData.brightnessRange || brightnessRange;
-    $("config").replaceChildren(smartFlashCard(boothsData.booths), cameraCard(boothsData.booths, data.types), renameCard(boothsData.booths), codesCard(data.codesSeen, data.types), ...asList(data.types).map(typeCard));
+    $("config").replaceChildren(smartFlashCard(boothsData.booths), cameraCard(boothsData.booths, data.types), renameCard(boothsData.booths), mediaEndsCard(data.mediaEnds), codesCard(data.codesSeen, data.types), ...asList(data.types).map(typeCard));
     configLoaded = true;
   } catch (error) {
     showError(error.message);

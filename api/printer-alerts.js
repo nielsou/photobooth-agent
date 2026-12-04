@@ -1,7 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json } from "../lib/http.js";
 import { BOOTH_TYPES, TYPE_NOTES, PRINTER_ALERTS, CAMERA_ALERTS, DNP_CODES, qrPng } from "../lib/printer-alerts.js";
-import { listDnpCodesSeen } from "../lib/store.js";
+import { listDnpCodesSeen, listMediaEnds } from "../lib/store.js";
 import { POPUP_IMAGES } from "../lib/popup-images.js";
 
 // GET /api/printer-alerts
@@ -35,11 +35,12 @@ export async function GET(request) {
   );
 
   let codesSeen = [];
+  let mediaEnds = [];
   try {
-    codesSeen = await listDnpCodesSeen();
+    [codesSeen, mediaEnds] = await Promise.all([listDnpCodesSeen(), listMediaEnds()]);
   } catch (error) {
     console.error(error);
   }
 
-  return json({ types, dnpCodes: DNP_CODES, codesSeen });
+  return json({ types, dnpCodes: DNP_CODES, codesSeen, mediaEnds });
 }

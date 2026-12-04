@@ -1,6 +1,6 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
-import { saveBoothStatus, recordDnpCodes, migrateBooth } from "../lib/store.js";
+import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd } from "../lib/store.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -91,6 +91,17 @@ export async function POST(request) {
   if (codes.length) {
     try {
       await recordDnpCodes(boothId, codes, receivedAt);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  // Paper / ribbon end episodes, with the prints left (best effort). The
+  // first printer reporting a status: a booth has one.
+  const printer = (Array.isArray(status.dnpDevices) ? status.dnpDevices : []).find((device) => Number.isInteger(device?.statusCode));
+  if (printer) {
+    try {
+      await trackMediaEnd(boothId, printer, receivedAt);
     } catch (error) {
       console.error(error);
     }

@@ -125,6 +125,12 @@ const booths = {
 const printerAlerts = {
   dnpCodes: booths.dnpCodes,
   codesSeen: [{ code: 4242, firstSeen: now, firstBooth: "X", lastSeen: now, lastBooth: "Y", count: 2 }],
+  mediaEnds: [
+    { id: "a", boothId: "PRO-31", code: 1200, model: "DS620", remaining: 347, at: now, endedAt: now, remainingAfter: 400 },
+    { id: "b", boothId: "CINE-2", code: 1200, model: "DS620", remaining: 3, at: now, endedAt: now, remainingAfter: 3 },
+    { id: "c", boothId: "SIG-9", code: 1100, model: "DS620", remaining: 0, at: now },
+    { id: "d", boothId: "SIG-8", code: 1500, model: "DS620", remaining: null, at: now },
+  ],
   types: [
     { type: "Signature", note: "DNP", alerts: [
       { id: "paperLow", whenLow: 9, minimized: true, title: "Plus que {n} photos à imprimer", message: "m", detail: null, url: null, qrDataUrl: null },
