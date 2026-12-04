@@ -67,6 +67,7 @@ const booths = {
           ],
           checkedAt: now,
         },
+        liveViewInTemplates: { files: 12, lastFix: ["-P7tPrV7BmCFnpOInqyD-TEST"], fixedAt: now, errors: [], checkedAt: now },
         firewall: {
           apps: [
             { app: "LumaBooth", exe: "C:\\Program Files\\dslrBooth\\LumaBooth.exe", ok: true, actions: [], errors: [], fixedAt: now, lastFix: ["rule 'LumaBooth' set to allow LumaBooth.exe on every profile"] },
