@@ -505,7 +505,6 @@ function stripPrinterCheck(strip) {
     ...problems.map((p) => `À régler : ${p}`),
     ...errors.map((e) => `Erreur : ${e}`),
     ...(differences.length ? ["Autres réglages différents de la principale (sans effet sur la coupe) :", ...differences.map((d) => `  ${d}`)] : []),
-    ...(lastFix.length ? [`Réglée par l'agent le ${formatDate(strip.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
     strip.fix ? "Correction automatique : activée" : "Correction automatique : désactivée (surveillance seule)",
     `Vérifié le ${formatDate(strip.checkedAt)}, toutes les 10 min`,
   ].filter(Boolean).join("\n");
