@@ -67,7 +67,7 @@ const booths = {
           ],
           checkedAt: now,
         },
-        stripPrinter: { main: "DP-DS620", secondary: "DP-DS620", mainCut: "CUT_STANDARD", ok: true, lastFix: ["secondary printer settings written from the main printer's with the 2-inch cut (file was missing)"], fixedAt: now, errors: [], checkedAt: now },
+        stripPrinter: { main: "DP-DS620", secondary: "", mainCut: "CUT_STANDARD", fix: false, ok: false, problems: ["no secondary printer chosen in the booth software", "secondary printer settings never saved (printer_settings_2.xml missing)"], differences: [], lastFix: [], errors: [], checkedAt: now },
         liveViewInTemplates: { files: 12, lastFix: ["-P7tPrV7BmCFnpOInqyD-TEST"], fixedAt: now, errors: [], checkedAt: now },
         firewall: {
           apps: [

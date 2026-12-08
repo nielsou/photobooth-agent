@@ -475,22 +475,50 @@ function fontsCheck(fonts, templateFonts) {
 
 // Strip printing on DS620 booths (agent >= 1.58.0): the booth software's
 // secondary printer = the same DS620, with the main printer's settings and the
-// 2-inch cut. The agent sets it; red when it could not, or when the main
-// printer itself is set to cut (4x6 prints would come out in two).
+// 2-inch cut. Always checked; set up by the agent only once the server switch
+// STRIP_PRINTER_FIX is on (`fix`). OK / KO on the line, the reasons and the
+// settings that differ from the main printer's in the tooltip.
+const STRIP_PROBLEMS = [
+  [/^no secondary printer chosen.*$/, "aucune imprimante secondaire choisie dans LumaBooth"],
+  [/^secondary printer '(.*)' not found.*$/, "imprimante secondaire « $1 » introuvable dans Windows"],
+  [/^secondary printer settings never saved.*$/, "imprimante secondaire jamais configurée"],
+  [/^2-inch cut off on the secondary printer.*$/, "coupe 2 pouces non activée sur l'imprimante secondaire"],
+  [/^no main printer chosen.*$/, "aucune imprimante principale choisie dans LumaBooth"],
+  [/^main printer '(.*)' not found.*$/, "imprimante principale « $1 » introuvable dans Windows"],
+  [/^booth software settings not found.*$/, "réglages de LumaBooth introuvables sur la borne"],
+];
+
+function stripProblemText(problem) {
+  for (const [pattern, text] of STRIP_PROBLEMS) if (pattern.test(problem)) return problem.replace(pattern, text);
+  return problem;
+}
+
 function stripPrinterCheck(strip) {
   if (!strip) return null;
+  const problems = asList(strip.problems).map(stripProblemText);
   const errors = asList(strip.errors);
+  const differences = asList(strip.differences);
   const lastFix = asList(strip.lastFix);
   const title = [
     strip.main ? `Principale : ${strip.main}${strip.mainCut ? ` (${strip.mainCut === "CUT_2INCH" ? "coupe 2 pouces" : "coupe standard"})` : ""}` : null,
-    strip.secondary ? `Secondaire : ${strip.secondary}, réglages de la principale + coupe 2 pouces` : null,
-    ...(lastFix.length ? [`Réglée par l'agent le ${formatDate(strip.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
+    strip.secondary ? `Secondaire : ${strip.secondary}${strip.secondCut ? ` (${strip.secondCut === "CUT_2INCH" ? "coupe 2 pouces" : "coupe standard"})` : ""}` : null,
+    ...problems.map((p) => `À régler : ${p}`),
     ...errors.map((e) => `Erreur : ${e}`),
+    ...(differences.length ? ["Autres réglages différents de la principale (sans effet sur la coupe) :", ...differences.map((d) => `  ${d}`)] : []),
+    ...(lastFix.length ? [`Réglée par l'agent le ${formatDate(strip.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
+    strip.fix ? "Correction automatique : activée" : "Correction automatique : désactivée (surveillance seule)",
     `Vérifié le ${formatDate(strip.checkedAt)}, toutes les 10 min`,
   ].filter(Boolean).join("\n");
-  if (errors.length) return check(false, "Imprimante secondaire (bandelette) : à régler", title);
+
   if (strip.mainCut === "CUT_2INCH") return check(false, "Imprimante principale en coupe 2 pouces : les 4x6 sortiront coupés", title);
-  return check(true, "Imprimante secondaire bien configurée (bandelette)", title, ...(lastFix.length ? [badge("réglée par l'agent", "warn")] : []));
+  if (!strip.ok) {
+    const first = problems[0] || errors[0] || "à vérifier";
+    return check(false, `Imprimante secondaire (bandelette) KO : ${first}${problems.length + errors.length > 1 ? "…" : ""}`, title);
+  }
+  const badges = [];
+  if (lastFix.length) badges.push(badge("réglée par l'agent", "warn"));
+  if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
+  return check(true, "Imprimante secondaire bien configurée (bandelette)", title, ...badges);
 }
 
 // "Afficher la vue en direct dans les modèles" ticked by the agent in every

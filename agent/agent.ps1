@@ -882,6 +882,7 @@ function Update-BoothConfig {
     $script:InstallPrograms = @($Body.installPrograms | Where-Object { $_ })
     $script:RemoveApps = @($Body.removeApps | Where-Object { $_ })
     $script:RemovePrograms = @($Body.removePrograms | Where-Object { $_ })
+    $script:StripPrinterFix = [bool]$Body.stripPrinterFix
 
     $Drivers = @($Body.drivers | Where-Object { $_ })
     if ($Drivers.Count -gt 0) {
@@ -1392,7 +1393,8 @@ function Test-TemplateFonts {
 # with the 2-inch cut, whenever its settings differ. Nothing else changes:
 # no driver, no Windows queue, the main printer's settings are only read.
 # The software reads PrinterName2 at start (a running one gets it at its
-# next start), the print ticket when it prints.
+# next start), the print ticket when it prints. Check only until the server
+# switch STRIP_PRINTER_FIX (lib/printer-alerts.js) is turned on.
 $StripPrinterStatus = $null
 $StripDriverName = "DP-DS620"
 $PsfNamespace = "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework"
@@ -1448,16 +1450,26 @@ function Read-TicketFile {
     return $Doc
 }
 
+$StripPrinterFix = $false
+
+# Checks the strip printing set-up and reports it; with $StripPrinterFix
+# (booth-config "stripPrinterFix", server switch) also sets it up.
+# OK = a secondary printer chosen in the booth software that exists, with
+# settings saved and the 2-inch cut. Other settings that differ from the main
+# printer's are listed, not counted as a problem (shown on the dashboard).
 function Update-StripPrinter {
     $Queues = @(Get-Printer -ErrorAction Stop)
     $Ds620 = @($Queues | Where-Object { $_.DriverName -eq $StripDriverName })
     if (-not $Ds620.Count) { $script:StripPrinterStatus = $null; return }
 
+    $Fix = [bool]$script:StripPrinterFix
+    $Now = (Get-Date).ToUniversalTime().ToString("o")
+
     # The booth account's settings: the most recently written profile.
     $AppFile = Get-ChildItem -Path "$UsersRoot\*\AppData\Roaming\dslrBooth\app_settings_2021.json" -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $AppFile) {
-        $script:StripPrinterStatus = [PSCustomObject]@{ ok = $false; errors = @("booth software settings not found (app_settings_2021.json)"); checkedAt = (Get-Date).ToUniversalTime().ToString("o") }
+        $script:StripPrinterStatus = [PSCustomObject]@{ ok = $false; fix = $Fix; problems = @("booth software settings not found (app_settings_2021.json)"); errors = @(); checkedAt = $Now }
         return
     }
     $Dir = $AppFile.DirectoryName
@@ -1465,35 +1477,41 @@ function Update-StripPrinter {
     $Main = "$($App.PrinterName)".Trim()
     $Second = "$($App.PrinterName2)".Trim()
 
+    $Problems = @()
+    $Differences = @()
     $Actions = @()
     $Errors = @()
-    $Diff = @()
     $MainCut = $null
+    $SecondCut = $null
 
     $MainQueue = @($Queues | Where-Object { $_.Name -eq $Main }) | Select-Object -First 1
-    if (-not $Main) { $Errors += "no main printer chosen in the booth software" }
-    elseif (-not $MainQueue) { $Errors += "main printer '$Main' not found in Windows" }
+    if (-not $Main) { $Problems += "no main printer chosen in the booth software" }
+    elseif (-not $MainQueue) { $Problems += "main printer '$Main' not found in Windows" }
     elseif ($MainQueue.DriverName -ne $StripDriverName) {
         # Not printing on the DS620: nothing to do for strips.
         $script:StripPrinterStatus = $null
         return
     }
 
-    if (-not $Errors.Count) {
-        # 1. Secondary printer: the same DS620 when none is set or it is gone.
+    if (-not $Problems.Count) {
+        # 1. Secondary printer chosen in the booth software, and existing.
         $SecondQueue = @($Queues | Where-Object { $_.Name -eq $Second }) | Select-Object -First 1
         if (-not $Second -or -not $SecondQueue) {
-            $Raw = [IO.File]::ReadAllText($AppFile.FullName)
-            $Value = $Main | ConvertTo-Json
-            $Pattern = '("PrinterName2"\s*:\s*)(null|"(?:[^"\\]|\\.)*")'
-            if ($Raw -match $Pattern) {
-                $New = [regex]::Replace($Raw, $Pattern, { param($M) $M.Groups[1].Value + $Value })
-                $Bom = [IO.File]::ReadAllBytes($AppFile.FullName)[0] -eq 0xEF
-                [IO.File]::WriteAllText($AppFile.FullName, $New, (New-Object Text.UTF8Encoding $Bom))
-                $Actions += "secondary printer set to '$Main' (was '$Second'); the booth software uses it from its next start"
-                $Second = $Main
+            $Why = if ($Second) { "secondary printer '$Second' not found in Windows" } else { "no secondary printer chosen in the booth software" }
+            if ($Fix) {
+                $Raw = [IO.File]::ReadAllText($AppFile.FullName)
+                $Value = $Main | ConvertTo-Json
+                $Pattern = '("PrinterName2"\s*:\s*)(null|"(?:[^"\\]|\\.)*")'
+                if ($Raw -match $Pattern) {
+                    $New = [regex]::Replace($Raw, $Pattern, { param($M) $M.Groups[1].Value + $Value })
+                    $Bom = [IO.File]::ReadAllBytes($AppFile.FullName)[0] -eq 0xEF
+                    [IO.File]::WriteAllText($AppFile.FullName, $New, (New-Object Text.UTF8Encoding $Bom))
+                    $Actions += "$($Why): secondary printer set to '$Main', the booth software uses it from its next start"
+                    $Second = $Main
+                }
+                else { $Errors += "no PrinterName2 entry in app_settings_2021.json: choose the secondary printer once in the booth software" }
             }
-            else { $Errors += "no PrinterName2 entry in app_settings_2021.json: choose the secondary printer once in the booth software" }
+            else { $Problems += $Why }
         }
 
         # 2. Its settings: the main printer's, with the 2-inch cut.
@@ -1512,15 +1530,24 @@ function Update-StripPrinter {
             $Current = $null
             try { $Current = Read-TicketFile $SecondFile } catch { $Current = $null }
             $Have = if ($Current) { Get-TicketOptions $Current } else { @{} }
-            $Diff = @(@($Want.Keys) + @($Have.Keys) | Sort-Object -Unique | Where-Object { $Want[$_] -ne $Have[$_] } |
-                ForEach-Object { "$($_): $(if ($Have[$_]) { $Have[$_] } else { '-' }) -> $(if ($Want[$_]) { $Want[$_] } else { '-' })" })
+            if ($Current) { $SecondCut = Get-TicketCutter $Current }
 
-            if ($Diff.Count) {
+            $CutProblem = if (-not $Current) { "secondary printer settings never saved (printer_settings_2.xml missing)" }
+                elseif ($SecondCut -ne "CUT_2INCH") { "2-inch cut off on the secondary printer ($(if ($SecondCut) { $SecondCut } else { 'no cutter option' }))" }
+                else { $null }
+            $Differences = @(@($Want.Keys) + @($Have.Keys) | Sort-Object -Unique |
+                Where-Object { $_ -notlike "*CUTTERCONTROL" -and $Want[$_] -ne $Have[$_] } |
+                ForEach-Object { "$($_): $(if ($Have[$_]) { $Have[$_] } else { '-' }) (main: $(if ($Want[$_]) { $Want[$_] } else { '-' }))" })
+            if (-not $Current) { $Differences = @() }
+
+            if ($Fix -and ($CutProblem -or $Differences.Count)) {
                 $Writer = New-Object IO.StreamWriter($SecondFile, $false, (New-Object Text.UTF8Encoding $true))
                 try { $Target.Save($Writer) } finally { $Writer.Dispose() }
-                $Actions += "secondary printer settings written from the main printer's with the 2-inch cut ($(if ($Current) { $Diff -join '; ' } else { 'file was missing' }))"
-                $Diff = @()
+                $Actions += "secondary printer settings written from the main printer's with the 2-inch cut ($(@(@($CutProblem) + $Differences | Where-Object { $_ }) -join '; '))"
+                $SecondCut = "CUT_2INCH"
+                $Differences = @()
             }
+            elseif ($CutProblem) { $Problems += $CutProblem }
         }
         catch { $Errors += "settings: $($_.Exception.Message)" }
     }
@@ -1528,16 +1555,26 @@ function Update-StripPrinter {
     foreach ($Action in $Actions) { Write-Log "Strip printer: $Action" }
     foreach ($Err in $Errors) { Write-Log "Strip printer error: $Err" }
 
+    # Logged when the state changes only (checked every 10 minutes).
     $Previous = $script:StripPrinterStatus
+    $Ok = [bool](-not $Errors.Count -and -not $Problems.Count)
+    if (-not $Previous -or $Previous.ok -ne $Ok) {
+        Write-Log "Strip printer: $(if ($Ok) { 'OK' } else { 'not ready: ' + (@($Problems) + @($Errors) -join '; ') })$(if (-not $Fix) { ' (check only)' })"
+    }
+
     $script:StripPrinterStatus = [PSCustomObject]@{
-        main      = $Main
-        secondary = $Second
-        mainCut   = $MainCut
-        ok        = [bool](-not $Errors.Count -and -not $Diff.Count)
-        lastFix   = $(if ($Actions.Count) { $Actions } elseif ($Previous) { $Previous.lastFix } else { @() })
-        fixedAt   = $(if ($Actions.Count) { (Get-Date).ToUniversalTime().ToString("o") } elseif ($Previous) { $Previous.fixedAt } else { $null })
-        errors    = $Errors
-        checkedAt = (Get-Date).ToUniversalTime().ToString("o")
+        main        = $Main
+        secondary   = $Second
+        mainCut     = $MainCut
+        secondCut   = $SecondCut
+        fix         = $Fix
+        ok          = $Ok
+        problems    = $Problems
+        differences = $Differences
+        lastFix     = $(if ($Actions.Count) { $Actions } elseif ($Previous) { $Previous.lastFix } else { @() })
+        fixedAt     = $(if ($Actions.Count) { $Now } elseif ($Previous) { $Previous.fixedAt } else { $null })
+        errors      = $Errors
+        checkedAt   = $Now
     }
 }
 
