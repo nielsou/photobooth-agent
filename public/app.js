@@ -510,15 +510,24 @@ function stripPrinterCheck(strip) {
     `Vérifié le ${formatDate(strip.checkedAt)}, toutes les 10 min`,
   ].filter(Boolean).join("\n");
 
-  if (strip.mainCut === "CUT_2INCH") return check(false, "Imprimante principale en coupe 2 pouces : les 4x6 sortiront coupés", title);
-  if (!strip.ok) {
-    const first = problems[0] || errors[0] || "à vérifier";
-    return check(false, `Imprimante secondaire (bandelette) KO : ${first}${problems.length + errors.length > 1 ? "…" : ""}`, title);
+  // Short on the line, explained in the tooltip.
+  const explained = [
+    strip.ok
+      ? "L'imprimante secondaire est prête pour les bandelettes : les modèles bandelette (deux 2x6 sur un 4x6) sortiront coupés au milieu."
+      : "L'imprimante secondaire n'est pas prête : un modèle bandelette imprimerait sans la coupe au milieu, ou pas du tout.",
+    "Réglage attendu (comme sur SIGNATURE-4) : dans LumaBooth, imprimante secondaire = la même DNP DS620, configurée comme la principale avec « coupe 2 pouces » activée.",
+    "",
+    title,
+  ].join("\n");
+
+  if (strip.mainCut === "CUT_2INCH") {
+    return check(false, "Principale en coupe 2 pouces", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`);
   }
+  if (!strip.ok) return check(false, "Secondaire (bandelette) KO", explained);
   const badges = [];
   if (lastFix.length) badges.push(badge("réglée par l'agent", "warn"));
   if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
-  return check(true, "Imprimante secondaire bien configurée (bandelette)", title, ...badges);
+  return check(true, "Secondaire (bandelette) OK", explained, ...badges);
 }
 
 // "Afficher la vue en direct dans les modèles" ticked by the agent in every
