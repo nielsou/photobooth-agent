@@ -498,7 +498,6 @@ function stripPrinterCheck(strip) {
   const problems = asList(strip.problems).map(stripProblemText);
   const errors = asList(strip.errors);
   const differences = asList(strip.differences);
-  const lastFix = asList(strip.lastFix);
   const title = [
     strip.main ? `Principale : ${strip.main}${strip.mainCut ? ` (${strip.mainCut === "CUT_2INCH" ? "coupe 2 pouces" : "coupe standard"})` : ""}` : null,
     strip.secondary ? `Secondaire : ${strip.secondary}${strip.secondCut ? ` (${strip.secondCut === "CUT_2INCH" ? "coupe 2 pouces" : "coupe standard"})` : ""}` : null,
