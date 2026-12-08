@@ -473,6 +473,26 @@ function fontsCheck(fonts, templateFonts) {
     : check(true, "Polices", lines.join("\n"));
 }
 
+// Strip printing on DS620 booths (agent >= 1.58.0): the booth software's
+// secondary printer = the same DS620, with the main printer's settings and the
+// 2-inch cut. The agent sets it; red when it could not, or when the main
+// printer itself is set to cut (4x6 prints would come out in two).
+function stripPrinterCheck(strip) {
+  if (!strip) return null;
+  const errors = asList(strip.errors);
+  const lastFix = asList(strip.lastFix);
+  const title = [
+    strip.main ? `Principale : ${strip.main}${strip.mainCut ? ` (${strip.mainCut === "CUT_2INCH" ? "coupe 2 pouces" : "coupe standard"})` : ""}` : null,
+    strip.secondary ? `Secondaire : ${strip.secondary}, réglages de la principale + coupe 2 pouces` : null,
+    ...(lastFix.length ? [`Réglée par l'agent le ${formatDate(strip.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
+    ...errors.map((e) => `Erreur : ${e}`),
+    `Vérifié le ${formatDate(strip.checkedAt)}, toutes les 10 min`,
+  ].filter(Boolean).join("\n");
+  if (errors.length) return check(false, "Imprimante secondaire (bandelette) : à régler", title);
+  if (strip.mainCut === "CUT_2INCH") return check(false, "Imprimante principale en coupe 2 pouces : les 4x6 sortiront coupés", title);
+  return check(true, "Imprimante secondaire bien configurée (bandelette)", title, ...(lastFix.length ? [badge("réglée par l'agent", "warn")] : []));
+}
+
 // "Afficher la vue en direct dans les modèles" ticked by the agent in every
 // event's local .lcfg (agent >= 1.57.0): the cloud cannot set it and the
 // booth converts new events with it off.
@@ -735,6 +755,7 @@ function programsCell(s) {
     fontsCheck(s.fonts, s.templateFonts),
     ...firewallChecks(s.firewall),
     liveViewCheck(s.liveViewInTemplates),
+    stripPrinterCheck(s.stripPrinter),
     ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),

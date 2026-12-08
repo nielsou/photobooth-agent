@@ -537,6 +537,7 @@ function Get-AgentStatus {
         templateFonts     = $TemplateFontsStatus
         firewall          = $FirewallStatus
         liveViewInTemplates = $LiveViewStatus
+        stripPrinter      = $StripPrinterStatus
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
         lights            = $(Get-LightsState -Arduino $Arduino)
@@ -1364,6 +1365,179 @@ function Test-TemplateFonts {
 
     if ($script:TemplateFontsStatus.missing.Count) {
         Write-Log "Template fonts missing: $(($script:TemplateFontsStatus.missing | ForEach-Object { "$($_.font) ($($_.count) templates)" }) -join ', ')"
+    }
+}
+
+# --------------------------------------------------
+# STRIP PRINTER (DS620 SECONDARY PRINTER)
+# --------------------------------------------------
+
+# Any booth with a DNP DS620 can print strips: two 2x6 strips on a 4x6, cut
+# in the middle. The booth software prints strip templates
+# (PrintToSecondaryPrinter="True") to its secondary printer, with its own
+# copy of that printer's driver settings. Both live in the booth account's
+# AppData\Roaming\dslrBooth (dslrBooth 7.49 code, PrinterHelper and
+# SettingsWnd.ConfigurePrinter; LumaBooth 8 is the same program):
+# - app_settings_2021.json: PrinterName (main printer), PrinterName2
+#   (secondary printer);
+# - printer_settings.xml / printer_settings_2.xml: the print ticket saved by
+#   "Configurer l'imprimante" for each of them.
+# The fix found on SIGNATURE-4 (2026-12-08): secondary printer = the same
+# DS620 queue, configured like the main one but with the DS620 driver's
+# "2-inch cut" (DPDS620.gpd: CUTTERCONTROL, in a ticket
+# "ns0000:DocumentCUTTERCONTROL" = CUT_2INCH, CUT_STANDARD otherwise). The
+# agent does the same on every DS620 booth, every 10 minutes: PrinterName2
+# set to the main DS620 when empty or pointing to a printer that does not
+# exist, and printer_settings_2.xml written from the main printer's settings
+# with the 2-inch cut, whenever its settings differ. Nothing else changes:
+# no driver, no Windows queue, the main printer's settings are only read.
+# The software reads PrinterName2 at start (a running one gets it at its
+# next start), the print ticket when it prints.
+$StripPrinterStatus = $null
+$StripDriverName = "DP-DS620"
+$PsfNamespace = "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework"
+
+# Feature -> option(s) of a print ticket, prefixes dropped
+# ("ns0000:DocumentCUTTERCONTROL" -> "DocumentCUTTERCONTROL"), sub-features as
+# "Parent/Child". The DEVMODE snapshot (ParameterInit) is not compared.
+function Get-TicketOptions {
+    param([xml]$Doc)
+    $Ns = New-Object Xml.XmlNamespaceManager $Doc.NameTable
+    $Ns.AddNamespace("psf", $PsfNamespace)
+    $Map = [ordered]@{}
+    foreach ($Feature in $Doc.SelectNodes("//psf:Feature", $Ns)) {
+        $Key = ("$($Feature.name)" -split ":")[-1]
+        if ($Feature.ParentNode.LocalName -eq "Feature") { $Key = (("$($Feature.ParentNode.name)" -split ":")[-1]) + "/" + $Key }
+        $Map[$Key] = (@($Feature.SelectNodes("psf:Option", $Ns) | ForEach-Object { ("$($_.name)" -split ":")[-1] }) -join ",")
+    }
+    return $Map
+}
+
+# The DS620 cutter option of a print ticket, $null when it has none.
+function Get-TicketCutter {
+    param([xml]$Doc)
+    $Options = Get-TicketOptions $Doc
+    $Key = @($Options.Keys | Where-Object { $_ -like "*CUTTERCONTROL" }) | Select-Object -First 1
+    if ($Key) { return $Options[$Key] }
+    return $null
+}
+
+# A copy of the ticket with the DS620 cutter set to $Option.
+function Set-TicketCutter {
+    param([xml]$Doc, [string]$Option)
+    $Copy = New-Object Xml.XmlDocument
+    $Copy.PreserveWhitespace = $true
+    $Copy.LoadXml($Doc.OuterXml)
+    $Ns = New-Object Xml.XmlNamespaceManager $Copy.NameTable
+    $Ns.AddNamespace("psf", $PsfNamespace)
+    $Feature = @($Copy.SelectNodes("//psf:Feature", $Ns) | Where-Object { ("$($_.name)" -split ":")[-1] -like "*CUTTERCONTROL" }) | Select-Object -First 1
+    if (-not $Feature) { throw "no CUTTERCONTROL option in the main printer's settings (not a DS620?)" }
+    $Choice = $Feature.SelectSingleNode("psf:Option", $Ns)
+    if (-not $Choice) { throw "CUTTERCONTROL without an option in the main printer's settings" }
+    $Prefix = ("$($Feature.name)" -split ":")[0]
+    $Choice.SetAttribute("name", "$($Prefix):$Option")
+    return $Copy
+}
+
+function Read-TicketFile {
+    param([string]$Path)
+    if (-not (Test-Path $Path)) { return $null }
+    $Doc = New-Object Xml.XmlDocument
+    $Doc.PreserveWhitespace = $true
+    $Doc.Load($Path)
+    return $Doc
+}
+
+function Update-StripPrinter {
+    $Queues = @(Get-Printer -ErrorAction Stop)
+    $Ds620 = @($Queues | Where-Object { $_.DriverName -eq $StripDriverName })
+    if (-not $Ds620.Count) { $script:StripPrinterStatus = $null; return }
+
+    # The booth account's settings: the most recently written profile.
+    $AppFile = Get-ChildItem -Path "$UsersRoot\*\AppData\Roaming\dslrBooth\app_settings_2021.json" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $AppFile) {
+        $script:StripPrinterStatus = [PSCustomObject]@{ ok = $false; errors = @("booth software settings not found (app_settings_2021.json)"); checkedAt = (Get-Date).ToUniversalTime().ToString("o") }
+        return
+    }
+    $Dir = $AppFile.DirectoryName
+    $App = Get-Content -Path $AppFile.FullName -Raw | ConvertFrom-Json
+    $Main = "$($App.PrinterName)".Trim()
+    $Second = "$($App.PrinterName2)".Trim()
+
+    $Actions = @()
+    $Errors = @()
+    $Diff = @()
+    $MainCut = $null
+
+    $MainQueue = @($Queues | Where-Object { $_.Name -eq $Main }) | Select-Object -First 1
+    if (-not $Main) { $Errors += "no main printer chosen in the booth software" }
+    elseif (-not $MainQueue) { $Errors += "main printer '$Main' not found in Windows" }
+    elseif ($MainQueue.DriverName -ne $StripDriverName) {
+        # Not printing on the DS620: nothing to do for strips.
+        $script:StripPrinterStatus = $null
+        return
+    }
+
+    if (-not $Errors.Count) {
+        # 1. Secondary printer: the same DS620 when none is set or it is gone.
+        $SecondQueue = @($Queues | Where-Object { $_.Name -eq $Second }) | Select-Object -First 1
+        if (-not $Second -or -not $SecondQueue) {
+            $Raw = [IO.File]::ReadAllText($AppFile.FullName)
+            $Value = $Main | ConvertTo-Json
+            $Pattern = '("PrinterName2"\s*:\s*)(null|"(?:[^"\\]|\\.)*")'
+            if ($Raw -match $Pattern) {
+                $New = [regex]::Replace($Raw, $Pattern, { param($M) $M.Groups[1].Value + $Value })
+                $Bom = [IO.File]::ReadAllBytes($AppFile.FullName)[0] -eq 0xEF
+                [IO.File]::WriteAllText($AppFile.FullName, $New, (New-Object Text.UTF8Encoding $Bom))
+                $Actions += "secondary printer set to '$Main' (was '$Second'); the booth software uses it from its next start"
+                $Second = $Main
+            }
+            else { $Errors += "no PrinterName2 entry in app_settings_2021.json: choose the secondary printer once in the booth software" }
+        }
+
+        # 2. Its settings: the main printer's, with the 2-inch cut.
+        try {
+            $MainTicket = Read-TicketFile (Join-Path $Dir "printer_settings.xml")
+            if (-not $MainTicket) {
+                $MainTicket = New-Object Xml.XmlDocument
+                $MainTicket.PreserveWhitespace = $true
+                $MainTicket.LoadXml((Get-PrintConfiguration -PrinterName $Main -ErrorAction Stop).PrintTicketXML)
+            }
+            $MainCut = Get-TicketCutter $MainTicket
+            $Target = Set-TicketCutter -Doc $MainTicket -Option "CUT_2INCH"
+            $Want = Get-TicketOptions $Target
+
+            $SecondFile = Join-Path $Dir "printer_settings_2.xml"
+            $Current = $null
+            try { $Current = Read-TicketFile $SecondFile } catch { $Current = $null }
+            $Have = if ($Current) { Get-TicketOptions $Current } else { @{} }
+            $Diff = @(@($Want.Keys) + @($Have.Keys) | Sort-Object -Unique | Where-Object { $Want[$_] -ne $Have[$_] } |
+                ForEach-Object { "$($_): $(if ($Have[$_]) { $Have[$_] } else { '-' }) -> $(if ($Want[$_]) { $Want[$_] } else { '-' })" })
+
+            if ($Diff.Count) {
+                $Writer = New-Object IO.StreamWriter($SecondFile, $false, (New-Object Text.UTF8Encoding $true))
+                try { $Target.Save($Writer) } finally { $Writer.Dispose() }
+                $Actions += "secondary printer settings written from the main printer's with the 2-inch cut ($(if ($Current) { $Diff -join '; ' } else { 'file was missing' }))"
+                $Diff = @()
+            }
+        }
+        catch { $Errors += "settings: $($_.Exception.Message)" }
+    }
+
+    foreach ($Action in $Actions) { Write-Log "Strip printer: $Action" }
+    foreach ($Err in $Errors) { Write-Log "Strip printer error: $Err" }
+
+    $Previous = $script:StripPrinterStatus
+    $script:StripPrinterStatus = [PSCustomObject]@{
+        main      = $Main
+        secondary = $Second
+        mainCut   = $MainCut
+        ok        = [bool](-not $Errors.Count -and -not $Diff.Count)
+        lastFix   = $(if ($Actions.Count) { $Actions } elseif ($Previous) { $Previous.lastFix } else { @() })
+        fixedAt   = $(if ($Actions.Count) { (Get-Date).ToUniversalTime().ToString("o") } elseif ($Previous) { $Previous.fixedAt } else { $null })
+        errors    = $Errors
+        checkedAt = (Get-Date).ToUniversalTime().ToString("o")
     }
 }
 
@@ -3602,6 +3776,7 @@ $NextFontsRetry = (Get-Date).AddHours(1)
 $NextTemplateFontsCheck = Get-Date
 $NextFirewallCheck = Get-Date
 $NextLiveViewCheck = Get-Date
+$NextStripPrinterCheck = Get-Date
 $TemplateFontsNoWaitAfter = (Get-Date).AddMinutes(10)
 $NextVideoRetry = (Get-Date).AddMinutes(15)
 $NextPrinterRepair = Get-Date
@@ -3812,6 +3987,21 @@ while ($true) {
         $NextLiveViewCheck = (Get-Date).AddMinutes(1)
         try { Update-LiveViewInTemplates }
         catch { Write-Log "Live view in templates error: $($_.Exception.Message)" }
+    }
+
+    # Strip printer (DS620 secondary queue), every 10 minutes, booths only,
+    # once the printer drivers are in place.
+    if ($SetupDone.drivers -and $Kiosk -and (Get-Date) -ge $NextStripPrinterCheck) {
+        $NextStripPrinterCheck = (Get-Date).AddMinutes(10)
+        try { Update-StripPrinter }
+        catch {
+            Write-Log "Strip printer error: $($_.Exception.Message)"
+            $StripPrinterStatus = [PSCustomObject]@{
+                ok        = $false
+                errors    = @("check failed: $($_.Exception.Message)")
+                checkedAt = (Get-Date).ToUniversalTime().ToString("o")
+            }
+        }
     }
 
     # Welcome video the booth software had open when it was copied (file in

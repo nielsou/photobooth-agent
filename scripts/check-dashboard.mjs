@@ -67,6 +67,7 @@ const booths = {
           ],
           checkedAt: now,
         },
+        stripPrinter: { main: "DP-DS620", secondary: "DP-DS620", mainCut: "CUT_STANDARD", ok: true, lastFix: ["secondary printer settings written from the main printer's with the 2-inch cut (file was missing)"], fixedAt: now, errors: [], checkedAt: now },
         liveViewInTemplates: { files: 12, lastFix: ["-P7tPrV7BmCFnpOInqyD-TEST"], fixedAt: now, errors: [], checkedAt: now },
         firewall: {
           apps: [
