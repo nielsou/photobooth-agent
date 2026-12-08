@@ -525,7 +525,6 @@ function stripPrinterCheck(strip) {
   }
   if (!strip.ok) return check(false, "Secondaire KO", explained);
   const badges = [];
-  if (lastFix.length) badges.push(badge("réglée par l'agent", "warn"));
   if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
   return check(true, "Secondaire OK", explained, ...badges);
 }
