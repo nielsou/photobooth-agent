@@ -783,7 +783,6 @@ function programsCell(s) {
     fontsCheck(s.fonts, s.templateFonts),
     ...firewallChecks(s.firewall),
     liveViewCheck(s.liveViewInTemplates),
-    stripPrinterCheck(s.stripPrinter),
     ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),
@@ -918,7 +917,8 @@ function boothRow(booth) {
     el("td", {}, cameraCell(s.camera)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers)),
+      printersCell(booth.boothId, s.printers),
+      s.stripPrinter ? el("ul", { class: "checks" }, stripPrinterCheck(s.stripPrinter)) : null),
     el("td", {}, programsCell(s)),
     el("td", {}, forget),
   );
