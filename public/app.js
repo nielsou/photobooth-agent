@@ -523,11 +523,11 @@ function stripPrinterCheck(strip) {
   if (strip.mainCut === "CUT_2INCH") {
     return check(false, "Principale en coupe 2 pouces", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`);
   }
-  if (!strip.ok) return check(false, "Secondaire (bandelette) KO", explained);
+  if (!strip.ok) return check(false, "Secondaire KO", explained);
   const badges = [];
   if (lastFix.length) badges.push(badge("réglée par l'agent", "warn"));
   if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
-  return check(true, "Secondaire (bandelette) OK", explained, ...badges);
+  return check(true, "Secondaire OK", explained, ...badges);
 }
 
 // "Afficher la vue en direct dans les modèles" ticked by the agent in every
