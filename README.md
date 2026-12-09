@@ -89,6 +89,19 @@ procéder au changement du papier", or on Cinebooth 150, whose paper is not
 reloaded, "vous pourrez toujours faire des photos numériques"). At 0 the usual
 paper popup opens in full; any printer error takes precedence.
 
+### Alerts to the team (email + WhatsApp)
+
+`lib/booth-alerts.js`: when a heartbeat says the booth is showing a problem popup
+(`printerAlert`: paper jam, no paper, camera missing...) and it lasts (1 to 10 min
+depending on the problem, `ALERT_RULES`), `/api/heartbeat` calls a Google Apps Script
+web app once. The script finds the event in the Prod sheet (`Booth ID` = the number at
+the end of the computer name, filled in by the driver at delivery) and sends a WhatsApp message
+and an email to the managers and the event driver; no event found = email only. Low paper, and
+the end of the roll on Cinebooth 150 (not reloaded), are never sent. The same problem is
+sent again only if it comes back more than 10 min after it was solved. Phone numbers and
+the Twilio key stay in the script, not here. Off until `ALERT_WEBHOOK_URL` and
+`ALERT_WEBHOOK_SECRET` are set on Vercel.
+
 The install folder is writable only by SYSTEM and Administrators (the agent runs as
 SYSTEM, so a user-writable script would be a privilege escalation).
 
@@ -249,19 +262,6 @@ chooses one), and reports the voice folder and the packs found
 (`startScreenVideo.folder` / `.voices`). The dashboard also turns the check red when the
 video was installed for an application the booth does not run.
 
-### Lights (Arduino / Smart Flash)
-
-The dslrBooth trigger script (`DSLR_Tiggers.bat`) is in `lib/lights-script.js` (it used
-to come from the "PROJET LUMIERES" Drive folder). dslrBooth calls it at each step of a
-session (`%1` = event, `%2` = countdown progress in percent) and it sends
-`set_brightness N` to the Arduino: MIN at rest, rising from MIN to MAX during the
-countdown, MAX for the capture. With `SMART_FLASH_ACTIVATED=FALSE` it always sends
-`FIXED_BRIGHTNESS` (100), for lights on a generator.
-
-event_generator points dslrBooth to `C:dslrBoothPROJET_LUMIERESDSLR_Tiggers.bat`; the
-agent writes it there with the booth's actual Arduino COM port, the Smart Flash
-setting (on/off switch per booth, in the "Smart Flash" column and the Configuration
-tab) and the booth's MIN / MAX brightness when set in the Configuration tab's "Smart
 Since 1.59.0 the agent also notices when that folder *moves*. The video is installed
 once and the result is recorded; upgrading a booth from dslrBooth 7 to LumaBooth 8
 changes the folder, while the recorded install still points at the old one -- still
@@ -314,6 +314,19 @@ and BOM. The synchronisation brings an event back from the cloud with the old va
 so a file is checked again as soon as its size or date changes. The dashboard shows
 "N réglages forcés sur X events", red when a file could not be rewritten.
 
+### Lights (Arduino / Smart Flash)
+
+The dslrBooth trigger script (`DSLR_Tiggers.bat`) is in `lib/lights-script.js` (it used
+to come from the "PROJET LUMIERES" Drive folder). dslrBooth calls it at each step of a
+session (`%1` = event, `%2` = countdown progress in percent) and it sends
+`set_brightness N` to the Arduino: MIN at rest, rising from MIN to MAX during the
+countdown, MAX for the capture. With `SMART_FLASH_ACTIVATED=FALSE` it always sends
+`FIXED_BRIGHTNESS` (100), for lights on a generator.
+
+event_generator points dslrBooth to `C:dslrBoothPROJET_LUMIERESDSLR_Tiggers.bat`; the
+agent writes it there with the booth's actual Arduino COM port, the Smart Flash
+setting (on/off switch per booth, in the "Smart Flash" column and the Configuration
+tab) and the booth's MIN / MAX brightness when set in the Configuration tab's "Smart
 Flash" card, which also shows the values the booth reads in its script. The agent
 checks the booth config every minute (304 when unchanged), so a switch applies within
 about 1 min. At every heartbeat it reads the file back and rewrites it if it differs

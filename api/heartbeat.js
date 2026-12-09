@@ -1,6 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd } from "../lib/store.js";
+import { reportBoothProblem } from "../lib/booth-alerts.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -105,6 +106,13 @@ export async function POST(request) {
     } catch (error) {
       console.error(error);
     }
+  }
+
+  // Email + WhatsApp to the team when the problem lasts (best effort).
+  try {
+    await reportBoothProblem(boothId, status, receivedAt);
+  } catch (error) {
+    console.error(error);
   }
 
   return json({ ok: true, boothId, receivedAt });
