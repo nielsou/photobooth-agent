@@ -7,7 +7,7 @@ $StatusFile = "$AgentDir\status.json"
 $ConfigFile = "$AgentDir\config.json"
 
 $BoothId = $env:COMPUTERNAME
-$HeartbeatInterval = 30
+$HeartbeatInterval = 60
 
 $Repo = "nielsou/photobooth-agent"
 # Self-update check (seconds); 15 while testing a change on the booths.
@@ -3750,8 +3750,12 @@ function Set-KioskSettings {
 $LastCheckedSha = $null
 $NextUpdateCheck = Get-Date
 
-# The event files are checked every minute: the synchronisation brings an
-# event back from the cloud with the setting the booth software ignores.
+# The event files are checked in the wait between heartbeats, every few
+# seconds: the synchronisation writes an event the moment it is downloaded and
+# the booth software reads it when the event is started, which can follow at
+# once. Tying this to the heartbeat would slow it down every time the heartbeat
+# is slowed down.
+$SettingsCheckInterval = 5
 $NextSettingsCheck = Get-Date
 
 # Heartbeat round-trip (ms) and consecutive failures, reported in "network".
@@ -4244,12 +4248,6 @@ while ($true) {
         catch { Write-Log "Booth config check error: $($_.Exception.Message)" }
     }
 
-    if ($SetupDone.config -and (Get-Date) -ge $NextSettingsCheck) {
-        $NextSettingsCheck = (Get-Date).AddMinutes(1)
-        try { Set-EventSettings }
-        catch { Write-Log "Event settings error: $($_.Exception.Message)" }
-    }
-
     if ((Get-Date) -ge $NextUpdateCheck) {
 
         $NextUpdateCheck = (Get-Date).AddSeconds($UpdateCheckInterval)
@@ -4266,7 +4264,13 @@ while ($true) {
     # interval can be shorter than the heartbeat, e.g. while testing) runs on time.
     $NextHeartbeat = (Get-Date).AddSeconds($HeartbeatInterval)
     while ((Get-Date) -lt $NextHeartbeat) {
-        Start-Sleep -Seconds ([Math]::Max(1, [Math]::Min(($NextHeartbeat - (Get-Date)).TotalSeconds, ($NextUpdateCheck - (Get-Date)).TotalSeconds)))
+        Start-Sleep -Seconds ([Math]::Max(1, ((@($NextHeartbeat, $NextUpdateCheck, $NextSettingsCheck) | Sort-Object | Select-Object -First 1) - (Get-Date)).TotalSeconds))
+
+        if ($SetupDone.config -and (Get-Date) -ge $NextSettingsCheck) {
+            $NextSettingsCheck = (Get-Date).AddSeconds($SettingsCheckInterval)
+            try { Set-EventSettings }
+            catch { Write-Log "Event settings error: $($_.Exception.Message)" }
+        }
 
         if ((Get-Date) -ge $NextUpdateCheck -and (Get-Date) -lt $NextHeartbeat) {
             $NextUpdateCheck = (Get-Date).AddSeconds($UpdateCheckInterval)

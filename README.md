@@ -4,7 +4,7 @@ Windows agent that monitors each photobooth, plus a Vercel API and dashboard tha
 show the latest status of every booth.
 
 ```
-booth (agent.ps1, every 30 s)
+booth (agent.ps1, every 60 s)
   ├─ writes C:\ProgramData\PhotoboothAgent\status.json
   └─ POST /api/heartbeat ──► Vercel ──► Redis (latest status per booth)
                                           ▲
@@ -19,7 +19,7 @@ environment variables and, on each booth, in `C:\ProgramData\PhotoboothAgent\con
 
 | Path | Role |
 | --- | --- |
-| `agent/agent.ps1` | Windows agent, runs as SYSTEM at startup, heartbeat every 30 s |
+| `agent/agent.ps1` | Windows agent, runs as SYSTEM at startup, heartbeat every 60 s |
 | `installer/install.ps1` | Installs/updates the agent, writes `config.json`, creates the startup task |
 | `VERSION` | Agent version downloaded by the installer |
 | `api/heartbeat.js` | `POST` — receives a booth's `status.json`; `GET` — checks a code (auth: `DASHBOARD_TOKEN`) |
@@ -27,7 +27,7 @@ environment variables and, on each booth, in `C:\ProgramData\PhotoboothAgent\con
 | `lib/` | Shared code for the API (auth, Redis storage) |
 | `public/` | Static dashboard |
 
-The booth ID is `$env:COMPUTERNAME`. A booth is shown offline after 90 s
+The booth ID is `$env:COMPUTERNAME`. A booth is shown offline after 180 s
 (3 missed heartbeats).
 
 ## Vercel setup (once)

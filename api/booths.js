@@ -7,7 +7,7 @@ import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnp
 const COMPUTER_NAME_PATTERN = /^(?=.*[A-Z-])[A-Z0-9-]{1,15}$/;
 
 // The agent posts every 30 s; a booth is offline after 3 missed heartbeats.
-const OFFLINE_AFTER_SECONDS = 90;
+const OFFLINE_AFTER_SECONDS = 180;
 
 
 // GET /api/booths

@@ -1,6 +1,6 @@
 "use strict";
 
-const REFRESH_MS = 15000;
+const REFRESH_MS = 30000;
 const TOKEN_KEY = "photobooth-dashboard-token";
 
 const $ = (id) => document.getElementById(id);
