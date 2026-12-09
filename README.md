@@ -93,14 +93,24 @@ paper popup opens in full; any printer error takes precedence.
 
 `lib/booth-alerts.js`: when a heartbeat says the booth is showing a problem popup
 (`printerAlert`: paper jam, no paper, camera missing...) and it lasts (1 to 10 min
-depending on the problem, `ALERT_RULES`), `/api/heartbeat` calls a Google Apps Script
-web app once. The script finds the event in the Prod sheet (`Booth ID` = the number at
-the end of the computer name, filled in by the driver at delivery) and sends a WhatsApp message
-and an email to the managers and the event driver; no event found = email only. Low paper, and
-the end of the roll on Cinebooth 150 (not reloaded), are never sent. The same problem is
-sent again only if it comes back more than 10 min after it was solved. Phone numbers and
-the Twilio key stay in the script, not here. Off until `ALERT_WEBHOOK_URL` and
-`ALERT_WEBHOOK_SECRET` are set on Vercel.
+depending on the problem, `ALERT_RULES`), `/api/heartbeat` sends one WhatsApp message
+through Twilio, to each referent in `ALERT_WHATSAPP_TO`. Low paper, and the end of the
+roll on Cinebooth 150 (not reloaded), are never sent. The same problem is sent again
+only if it comes back more than 10 min after it was solved. One number refusing the
+message does not stop the others; all of them refusing is retried at the next
+heartbeat, five times.
+
+It goes to a fixed list, not to the driver of the event: finding them means reading the
+Prod sheet from the server, which is a Google service account, its key and a Sheets
+client for a name. The referents know which booth is where.
+
+Nothing here is secret: the four values live in Vercel's environment variables
+(`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`,
+`ALERT_WHATSAPP_TO`) and the alerts stay off until all four are set. **WhatsApp
+refuses a message to someone who has not written first within 24 h**: in Twilio's
+sandbox each referent sends the join code once, and in production it takes a WhatsApp
+Business sender and a template approved by Meta. Twilio answers `63016` when that is
+what is missing, and the error is logged as such.
 
 The install folder is writable only by SYSTEM and Administrators (the agent runs as
 SYSTEM, so a user-writable script would be a privilege escalation).
