@@ -110,16 +110,22 @@ Nothing here is secret: the five values live in Vercel's environment variables
 five are set.
 
 **WhatsApp refuses free text to someone who has not written to that number within
-24 h**, and a referent never writes to the booths' number. So the alert is sent as an
-approved template, like the delivery reminders already sent from the Prod sheet, with
-its four variables filled in:
+24 h**, and a referent never writes to the booths' number. So the alert goes out as
+the house template, the one the delivery reminders already use:
 
-> ⚠️ {{1}} -- Borne {{2}}. {{3}} Depuis {{4}} min, personne n'est intervenu.
+> Bonjour,
+> {{1}}
+> L'équipe Photobooth Paris
 
-`1` the problem, `2` the booth and its type, `3` the printer detail or a sentence
-saying there is none (WhatsApp refuses an empty variable), `4` the minutes. Twilio
-answers `63016` when the template is missing or not approved, `63007` when the sender
-is wrong; the code reports the number and the message as they come.
+Everything the alert has to say is that single variable, and it cannot hold a line
+break -- which is why the reminders join their lines with ` - ` and this does the
+same:
+
+> Photobooth A7 (Cinebooth 150) : BOURRAGE PAPIER - code 12, bourrage - Depuis 8 min,
+> personne n'est intervenu
+
+Twilio answers `63016` when the template is missing or not approved, `63007` when the
+sender is wrong; the code reports the number and the message as they come.
 
 The install folder is writable only by SYSTEM and Administrators (the agent runs as
 SYSTEM, so a user-writable script would be a privilege escalation).
