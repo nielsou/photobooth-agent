@@ -296,8 +296,10 @@ with the ones it installed into, and installs again when they differ.
 
 ### Event settings
 
-`BOOTH_SETTINGS` (`lib/printer-alerts.js`), served in `boothSettings` to booths only:
-settings the booth software must have but does not get from the event it downloads.
+`BOOTH_SETTINGS` (`lib/printer-alerts.js`), served in `boothSettings` to every booth,
+the mother station included: settings the booth software must have but does not get
+from the event it downloads. They belong to the events, not to the machine, and the
+mother station downloads the same events.
 The agent writes them into the event files on the booth itself, every five seconds,
 so an event downloaded from the account is put right before anyone opens it.
 

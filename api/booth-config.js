@@ -49,7 +49,7 @@ export async function GET(request) {
   // Agents 1.9.x only know the paper-out popup.
   const paper = alerts.find((alert) => alert.id === "paper") || null;
 
-  const body = { boothId, type, printerAlerts: alerts, paperOutPopup: paper, dnpCodes: DNP_CODES, drivers: [...DEVICE_DRIVERS, ...(PRINTER_DRIVERS[type] || [])], startScreenVideo: START_SCREEN_VIDEO, lightsScript: lightsScriptFor(!(boothId in smartFlashOff), lightsSettings[boothId]), kiosk: KIOSK_TYPES.includes(type), installPrograms: KIOSK_TYPES.includes(type) ? INSTALL_PROGRAMS : [], removeApps: KIOSK_TYPES.includes(type) ? REMOVE_APPS : [], removePrograms: KIOSK_TYPES.includes(type) ? REMOVE_PROGRAMS : [], rename: renames[boothId]?.name || null, popupImages, cameraAlert, stripPrinterFix: STRIP_PRINTER_FIX, boothSettings: KIOSK_TYPES.includes(type) ? BOOTH_SETTINGS : [] };
+  const body = { boothId, type, printerAlerts: alerts, paperOutPopup: paper, dnpCodes: DNP_CODES, drivers: [...DEVICE_DRIVERS, ...(PRINTER_DRIVERS[type] || [])], startScreenVideo: START_SCREEN_VIDEO, lightsScript: lightsScriptFor(!(boothId in smartFlashOff), lightsSettings[boothId]), kiosk: KIOSK_TYPES.includes(type), installPrograms: KIOSK_TYPES.includes(type) ? INSTALL_PROGRAMS : [], removeApps: KIOSK_TYPES.includes(type) ? REMOVE_APPS : [], removePrograms: KIOSK_TYPES.includes(type) ? REMOVE_PROGRAMS : [], rename: renames[boothId]?.name || null, popupImages, cameraAlert, stripPrinterFix: STRIP_PRINTER_FIX, boothSettings: BOOTH_SETTINGS };
 
   const text = JSON.stringify(body);
   const etag = `"${createHash("sha256").update(text).digest("base64url").slice(0, 22)}"`;
