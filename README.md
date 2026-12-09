@@ -104,13 +104,22 @@ It goes to a fixed list, not to the driver of the event: finding them means read
 Prod sheet from the server, which is a Google service account, its key and a Sheets
 client for a name. The referents know which booth is where.
 
-Nothing here is secret: the four values live in Vercel's environment variables
+Nothing here is secret: the five values live in Vercel's environment variables
 (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`,
-`ALERT_WHATSAPP_TO`) and the alerts stay off until all four are set. **WhatsApp
-refuses a message to someone who has not written first within 24 h**: in Twilio's
-sandbox each referent sends the join code once, and in production it takes a WhatsApp
-Business sender and a template approved by Meta. Twilio answers `63016` when that is
-what is missing, and the error is logged as such.
+`TWILIO_ALERT_CONTENT_SID`, `ALERT_WHATSAPP_TO`) and the alerts stay off until all
+five are set.
+
+**WhatsApp refuses free text to someone who has not written to that number within
+24 h**, and a referent never writes to the booths' number. So the alert is sent as an
+approved template, like the delivery reminders already sent from the Prod sheet, with
+its four variables filled in:
+
+> ⚠️ {{1}} -- Borne {{2}}. {{3}} Depuis {{4}} min, personne n'est intervenu.
+
+`1` the problem, `2` the booth and its type, `3` the printer detail or a sentence
+saying there is none (WhatsApp refuses an empty variable), `4` the minutes. Twilio
+answers `63016` when the template is missing or not approved, `63007` when the sender
+is wrong; the code reports the number and the message as they come.
 
 The install folder is writable only by SYSTEM and Administrators (the agent runs as
 SYSTEM, so a user-writable script would be a privilege escalation).
