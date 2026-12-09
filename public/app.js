@@ -527,24 +527,6 @@ function stripPrinterCheck(strip) {
   return check(true, "Secondaire OK", explained, ...badges);
 }
 
-// "Afficher la vue en direct dans les modèles" ticked by the agent in every
-// event's local .lcfg (agent >= 1.57.0): the cloud cannot set it and the
-// booth converts new events with it off.
-function liveViewCheck(liveView) {
-  if (!liveView) return null;
-  const errors = asList(liveView.errors);
-  const lastFix = asList(liveView.lastFix);
-  const title = [
-    `${liveView.files} événement${liveView.files > 1 ? "s" : ""} sur la borne, vérifiés chaque minute (dernière fois le ${formatDate(liveView.checkedAt)})`,
-    ...(lastFix.length ? [`Activée le ${formatDate(liveView.fixedAt)} sur : ${lastFix.join(", ")}`] : []),
-    ...errors.map((e) => `Erreur : ${e}`),
-    "Prise en compte quand LumaBooth charge l'événement : un événement déjà ouvert l'aura à son prochain chargement.",
-  ].join("\n");
-  return errors.length
-    ? check(false, `Vue en direct dans les modèles : ${errors.length} erreur${errors.length > 1 ? "s" : ""}`, title)
-    : check(true, "Vue en direct dans les modèles", title);
-}
-
 // Windows firewall rules the booth software needs for fotoShare (agent >=
 // 1.54.0): the agent repairs them; a red line means it could not, or that the
 // check itself failed (agent >= 1.55.0 reports why).
@@ -814,7 +796,6 @@ function programsCell(s) {
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
     fontsCheck(s.fonts, s.templateFonts),
     ...firewallChecks(s.firewall),
-    liveViewCheck(s.liveViewInTemplates),
     ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),

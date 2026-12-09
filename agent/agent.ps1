@@ -536,7 +536,6 @@ function Get-AgentStatus {
         fonts             = $FontsStatus
         templateFonts     = $TemplateFontsStatus
         firewall          = $FirewallStatus
-        liveViewInTemplates = $LiveViewStatus
         stripPrinter      = $StripPrinterStatus
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
@@ -1584,59 +1583,6 @@ function Update-StripPrinter {
 # LIVE VIEW IN TEMPLATES
 # --------------------------------------------------
 
-# "Afficher la vue en direct dans les modèles" (LumaBooth 8.5: screen editor,
-# start screen settings) only exists in each event's local .lcfg
-# (IsShowTemplateDuringLiveViewEnabled, with its twin NotIs... the other way
-# round). The cloud has no key for it and the booth sets it to false when it
-# converts a cloud event: seen on PHOTOBOOTH33 in 2026-11, and on 8.5.2.0 on
-# 2026-12-04 (ticking it changed nothing in the cloud). Every event must show
-# it, so the agent ticks it in every event's file, every minute, booths only.
-# Text replacement of the two values: nothing else in the file changes, nor
-# its encoding. The software reads the file when it loads an event: an event
-# already open gets it at its next load.
-$LiveViewStatus = $null
-
-function Update-LiveViewInTemplates {
-    $Utf8 = New-Object Text.UTF8Encoding $false
-    $Count = 0
-    $Patched = @()
-    $Errors = @()
-
-    $Folders = @(Get-ChildItem -Path "$UsersRoot\*\AppData\Roaming\*Booth" -Directory -ErrorAction SilentlyContinue |
-        ForEach-Object { Join-Path $_.FullName "Settings"; Join-Path $_.FullName "EventAssets" } |
-        Where-Object { Test-Path $_ })
-
-    foreach ($File in @(Get-ChildItem -Path $Folders -Recurse -Filter "*.lcfg" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq ".lcfg" })) {
-        $Count++
-        try {
-            $Bytes = [IO.File]::ReadAllBytes($File.FullName)
-            $Bom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
-            $Skip = if ($Bom) { 3 } else { 0 }
-            $Text = $Utf8.GetString($Bytes, $Skip, $Bytes.Length - $Skip)
-
-            $New = [regex]::Replace($Text, '("IsShowTemplateDuringLiveViewEnabled"\s*:\s*)false\b', '${1}true', 'IgnoreCase')
-            $New = [regex]::Replace($New, '("NotIsShowTemplateDuringLiveViewEnabled"\s*:\s*)true\b', '${1}false', 'IgnoreCase')
-            if ($New -ceq $Text) { continue }
-
-            [IO.File]::WriteAllText($File.FullName, $New, (New-Object Text.UTF8Encoding $Bom))
-            $Patched += $File.BaseName
-        }
-        catch { $Errors += "$($File.Name): $($_.Exception.Message)" }
-    }
-
-    if ($Patched.Count) { Write-Log "Live view in templates switched on: $($Patched -join ', ')" }
-    foreach ($Err in $Errors) { Write-Log "Live view in templates error: $Err" }
-
-    $Previous = $script:LiveViewStatus
-    $script:LiveViewStatus = [PSCustomObject]@{
-        files     = $Count
-        lastFix   = $(if ($Patched.Count) { $Patched } elseif ($Previous) { $Previous.lastFix } else { @() })
-        fixedAt   = $(if ($Patched.Count) { (Get-Date).ToUniversalTime().ToString("o") } elseif ($Previous) { $Previous.fixedAt } else { $null })
-        errors    = $Errors
-        checkedAt = (Get-Date).ToUniversalTime().ToString("o")
-    }
-}
-
 # --------------------------------------------------
 # FIREWALL
 # --------------------------------------------------
@@ -2199,11 +2145,12 @@ function Get-EventSettingsFiles {
         foreach ($UserDir in Get-ChildItem -Path $UsersRoot -Directory -ErrorAction SilentlyContinue) {
 
             # "EventSettings" (one <id>.lcfg) is where LumaBooth 8 keeps the
-            # events; "Settings" (<id>-<event name>.lcfg) is the dslrBooth 7
-            # folder, still the live one on a booth not upgraded yet. Both are
-            # read: installing LumaBooth 8.5.4 migrates the events into the new
-            # folder and leaves the old one behind, untouched (A7, 2026-12-09).
-            foreach ($Name in @("EventSettings", "Settings")) {
+            # events it downloads. The folder it sits in is still called
+            # dslrBooth: upgrading in place keeps the old name. The dslrBooth 7
+            # folder next to it ("Settings", <id>-<event name>.lcfg, 494 events
+            # left on A7) is not read: the fleet runs LumaBooth only, and those
+            # events are no longer opened (2026-12-09).
+            foreach ($Name in @("EventSettings")) {
 
                 $Folder = Join-Path $UserDir.FullName "AppData\Roaming\dslrBooth\$Name"
                 if (-not (Test-Path $Folder)) { continue }
@@ -3947,7 +3894,6 @@ $NextUntypedCheck = Get-Date
 $NextFontsRetry = (Get-Date).AddHours(1)
 $NextTemplateFontsCheck = Get-Date
 $NextFirewallCheck = Get-Date
-$NextLiveViewCheck = Get-Date
 $NextStripPrinterCheck = Get-Date
 $TemplateFontsNoWaitAfter = (Get-Date).AddMinutes(10)
 $NextVideoRetry = (Get-Date).AddMinutes(15)
@@ -4150,15 +4096,6 @@ while ($true) {
                 checkedAt = (Get-Date).ToUniversalTime().ToString("o")
             }
         }
-    }
-
-    # Live view in templates ticked in every event's .lcfg, every minute:
-    # a new event is converted from the cloud with it off. Booths only (the
-    # mother station keeps its settings as they are).
-    if ($SetupDone.config -and $Kiosk -and (Get-Date) -ge $NextLiveViewCheck) {
-        $NextLiveViewCheck = (Get-Date).AddMinutes(1)
-        try { Update-LiveViewInTemplates }
-        catch { Write-Log "Live view in templates error: $($_.Exception.Message)" }
     }
 
     # Strip printer (DS620 secondary queue), every 10 minutes, booths only,

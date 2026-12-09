@@ -298,23 +298,24 @@ with the ones it installed into, and installs again when they differ.
 
 `BOOTH_SETTINGS` (`lib/printer-alerts.js`), served in `boothSettings` to booths only:
 settings the booth software must have but does not get from the event it downloads.
-The agent writes them into the event files on the booth itself, every minute.
+The agent writes them into the event files on the booth itself, every five seconds,
+so an event downloaded from the account is put right before anyone opens it.
 
-| | dslrBooth 7 | LumaBooth 8 |
-| --- | --- | --- |
-| Folder | `Settings\` | `EventSettings\` |
-| File | `<id>-<event name>.lcfg` | `<id>.lcfg` |
+LumaBooth 8 keeps each downloaded event in `AppData\Roaming\dslrBooth\EventSettings\`
+as `<firebase id>.lcfg` -- the folder is still called dslrBooth because upgrading in
+place keeps the old name. The dslrBooth 7 folder beside it (`Settings\`,
+`<id>-<event name>.lcfg`) is not read: the fleet runs LumaBooth only (2026-12-09).
 
-Both folders are read: installing LumaBooth 8.5.4 migrates the events into the new
-folder and leaves the old one behind, untouched (A7, 2026-12-09, 102 events).
+Until 1.61.0 a second mechanism did the same job on its own, `Update-LiveViewInTemplates`,
+and it never worked on LumaBooth 8: it looked in `Settings\` and `EventAssets\`, so it
+never saw the folder the cloud events land in. It is gone; this is the only one left.
 
-| Setting | Forced to | Read by |
-| --- | --- | --- |
-| `IsShowTemplateDuringLiveViewEnabled` | `true` | both |
-| `NotIsShowTemplateDuringLiveViewEnabled` | `false` | both |
-| `IsLiveViewEnabledOnStartScreen` | `true` | dslrBooth 7 |
-| `IsLiveViewOnStartScreenEnabled` | `true` | LumaBooth 8 |
-| `LiveViewStartScreen` | `true` | both |
+| Setting | Forced to |
+| --- | --- |
+| `IsShowTemplateDuringLiveViewEnabled` | `true` |
+| `NotIsShowTemplateDuringLiveViewEnabled` | `false` |
+| `IsLiveViewOnStartScreenEnabled` | `true` |
+| `LiveViewStartScreen` | `true` |
 
 The live view on the welcome screen was the reason for all this, and it took a measure
 on the booth to find the right setting. An event downloaded from the account arrives
@@ -326,16 +327,9 @@ by hand on a single event, is `IsShowTemplateDuringLiveViewEnabled`: the cloud c
 has no field for it, so no generator can set it and the value only ever exists on the
 booth. Its opposite is kept beside it in the same file and is set with it.
 
-On a booth still running dslrBooth 7 the live view is off for another reason:
-`event_generator.py` writes `IsLiveViewEnabledOnStartScreen: False` and
-`LiveViewStartScreen: False` into every event it creates, while the welcome screen
-template it writes beside them holds a full-screen `<StartLiveView IsVisible="True">`
-zone. Those two names are forced for those booths.
-
 Only the value is rewritten, in place: a setting the file does not already have is
-never added, so each version of the booth software takes the names it knows and
-ignores the others, and the file keeps its own key order, indentation, line endings
-and BOM. The synchronisation brings an event back from the cloud with the old value,
+never added, and the file keeps its own key order, indentation, line endings and
+BOM. The synchronisation brings an event back from the cloud with the old value,
 so a file is checked again as soon as its size or date changes. The dashboard shows
 "N réglages forcés sur X events", red when a file could not be rewritten.
 
