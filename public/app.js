@@ -782,6 +782,32 @@ function displaysCheck(displays) {
   return check(false, text, title);
 }
 
+// Settings the agent forces into the booth's event files (agent >= 1.53.0):
+// the live view on the welcome screen, which the booth software does not apply
+// from the event it downloads. Nothing is shown when there is nothing to force
+// (mother station, or once the list is emptied after the vendor's fix).
+function eventSettingsCheck(settings) {
+  if (!settings) return null;
+
+  const forced = asList(settings.settings);
+  const events = Number(settings.events) || 0;
+  const ok = Number(settings.ok) || 0;
+  const failed = asList(settings.failed);
+  const title = [
+    ...forced.map((s) => `Forcé dans chaque event : ${s}`),
+    `${Number(settings.fixed) || 0} fichier(s) réécrit(s) depuis le démarrage de l'agent`,
+    ...failed.map((f) => `ERREUR ${f.file} : ${f.error}`),
+  ].join("\n");
+
+  const label = `${forced.length} réglage${forced.length > 1 ? "s" : ""} forcé${forced.length > 1 ? "s" : ""}`;
+
+  // No event file at all: the booth has not synchronised yet, so nothing was
+  // forced and the welcome screen will show whatever the event brings.
+  if (events === 0) return check(null, `${label} : aucun event sur la borne`, title);
+  if (ok < events) return check(false, `${label} sur ${ok}/${events} events`, title);
+  return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
+}
+
 function programsCell(s) {
   const items = [
     ...softwareChecks(s.software),
@@ -793,6 +819,7 @@ function programsCell(s) {
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),
     videoCheck(s.startScreenVideo, s.software),
+    eventSettingsCheck(s.eventSettings),
     kioskCheck(s.kiosk),
     cleanupCheck(s.cleanup),
     ...installChecks(s.installs),

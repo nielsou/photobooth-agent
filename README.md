@@ -262,6 +262,58 @@ event_generator points dslrBooth to `C:dslrBoothPROJET_LUMIERESDSLR_Tiggers.bat`
 agent writes it there with the booth's actual Arduino COM port, the Smart Flash
 setting (on/off switch per booth, in the "Smart Flash" column and the Configuration
 tab) and the booth's MIN / MAX brightness when set in the Configuration tab's "Smart
+Since 1.59.0 the agent also notices when that folder *moves*. The video is installed
+once and the result is recorded; upgrading a booth from dslrBooth 7 to LumaBooth 8
+changes the folder, while the recorded install still points at the old one -- still
+present, still reported fine. A7 was upgraded on 2026-12-09 and silently lost its
+welcome video that way. Every 15 minutes the agent now compares the folders it wants
+with the ones it installed into, and installs again when they differ.
+
+### Event settings
+
+`BOOTH_SETTINGS` (`lib/printer-alerts.js`), served in `boothSettings` to booths only:
+settings the booth software must have but does not get from the event it downloads.
+The agent writes them into the event files on the booth itself, every minute.
+
+| | dslrBooth 7 | LumaBooth 8 |
+| --- | --- | --- |
+| Folder | `Settings\` | `EventSettings\` |
+| File | `<id>-<event name>.lcfg` | `<id>.lcfg` |
+
+Both folders are read: installing LumaBooth 8.5.4 migrates the events into the new
+folder and leaves the old one behind, untouched (A7, 2026-12-09, 102 events).
+
+| Setting | Forced to | Read by |
+| --- | --- | --- |
+| `IsShowTemplateDuringLiveViewEnabled` | `true` | both |
+| `NotIsShowTemplateDuringLiveViewEnabled` | `false` | both |
+| `IsLiveViewEnabledOnStartScreen` | `true` | dslrBooth 7 |
+| `IsLiveViewOnStartScreenEnabled` | `true` | LumaBooth 8 |
+| `LiveViewStartScreen` | `true` | both |
+
+The live view on the welcome screen was the reason for all this, and it took a measure
+on the booth to find the right setting. An event downloaded from the account arrives
+with every live view flag already `true` -- the cloud config does carry
+`guestUserInterface.startScreen.showLiveViewOnStartScreen` -- and its welcome screen
+template does hold a full-screen `StartLiveView` layer. LumaBooth starts the camera,
+builds the template, and draws no live view. The one setting that changed that, tried
+by hand on a single event, is `IsShowTemplateDuringLiveViewEnabled`: the cloud config
+has no field for it, so no generator can set it and the value only ever exists on the
+booth. Its opposite is kept beside it in the same file and is set with it.
+
+On a booth still running dslrBooth 7 the live view is off for another reason:
+`event_generator.py` writes `IsLiveViewEnabledOnStartScreen: False` and
+`LiveViewStartScreen: False` into every event it creates, while the welcome screen
+template it writes beside them holds a full-screen `<StartLiveView IsVisible="True">`
+zone. Those two names are forced for those booths.
+
+Only the value is rewritten, in place: a setting the file does not already have is
+never added, so each version of the booth software takes the names it knows and
+ignores the others, and the file keeps its own key order, indentation, line endings
+and BOM. The synchronisation brings an event back from the cloud with the old value,
+so a file is checked again as soon as its size or date changes. The dashboard shows
+"N réglages forcés sur X events", red when a file could not be rewritten.
+
 Flash" card, which also shows the values the booth reads in its script. The agent
 checks the booth config every minute (304 when unchanged), so a switch applies within
 about 1 min. At every heartbeat it reads the file back and rewrites it if it differs

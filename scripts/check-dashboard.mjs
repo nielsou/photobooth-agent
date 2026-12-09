@@ -109,6 +109,7 @@ const booths = {
             autostart: [{ source: "run", scope: "all", name: "Luma", command: "luma.exe", maximized: false, enabled: false }] },
         ],
         startScreenVideo: { app: "dslrBooth", targets: [{ app: "dslrBooth", path: "C:/booth/x.mp4", ok: false, error: "in use" }] },
+        eventSettings: { settings: ["IsShowTemplateDuringLiveViewEnabled=true", "NotIsShowTemplateDuringLiveViewEnabled=false", "LiveViewStartScreen=true"], events: 42, ok: 41, fixed: 12, failed: [{ file: "x.lcfg", error: "in use" }] },
         dnpDevices: [{ statusCode: 1300, mediaRemaining: 12 }],
         printers: [
           printer({ dnp: { mediaRemaining: 12, statusCode: 1300, errors: [] }, queueJobs: 2, oldestJobSeconds: 300,

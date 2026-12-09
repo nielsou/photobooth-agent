@@ -540,6 +540,7 @@ function Get-AgentStatus {
         stripPrinter      = $StripPrinterStatus
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
+        eventSettings     = $BoothSettingsStatus
         lights            = $(Get-LightsState -Arduino $Arduino)
         lightsDiag        = $(try { Get-LightsDiagnostics -Arduino $Arduino } catch { $null })
         kiosk             = $KioskStatus
@@ -876,6 +877,7 @@ function Update-BoothConfig {
     $script:PrinterAlerts = $Alerts
     $script:BoothType = $Body.type
     $script:StartScreenVideo = $Body.startScreenVideo
+    $script:BoothSettings = @($Body.boothSettings | Where-Object { $_ })
     $script:LightsScript = $Body.lightsScript
     $script:Kiosk = [bool]$Body.kiosk
     $script:RenameTo = $Body.rename
@@ -2166,6 +2168,131 @@ function Install-StartScreenVideo {
         # the dashboard could not say why a booth had no welcome video.
         folder  = $script:StartScreenFolder
         voices  = @($script:StartScreenVoices)
+    }
+}
+
+# --------------------------------------------------
+# EVENT SETTINGS
+# --------------------------------------------------
+
+# Settings the booth software must have but does not get from the event it
+# downloads (booth-config "boothSettings"), the live view on the welcome screen
+# being the first one: the agent writes them into the event files on the booth
+# itself. dslrBooth and LumaBooth both keep one .lcfg per event (a JSON object,
+# one entry per setting) in <profile>\AppData\Roaming\dslrBooth\Settings;
+# LumaBooth 8 is installed by the dslrBooth installer and reads that folder too.
+#
+# Only the value is rewritten, in place: a setting the file does not already
+# have is never added, and the file keeps its own key order, indentation, line
+# endings and BOM, so the booth software finds the file it wrote. The
+# synchronisation brings the event back from the cloud with the old value, so
+# each file is checked again as soon as its size or date changes.
+$BoothSettings = @()
+$BoothSettingsStatus = $null
+# Files whose values are right, by path, as "<size>/<ticks>": skipped until
+# something rewrites them.
+$BoothSettingsSeen = @{}
+$BoothSettingsFixed = 0
+
+function Get-EventSettingsFiles {
+    return @(
+        foreach ($UserDir in Get-ChildItem -Path $UsersRoot -Directory -ErrorAction SilentlyContinue) {
+
+            # "EventSettings" (one <id>.lcfg) is where LumaBooth 8 keeps the
+            # events; "Settings" (<id>-<event name>.lcfg) is the dslrBooth 7
+            # folder, still the live one on a booth not upgraded yet. Both are
+            # read: installing LumaBooth 8.5.4 migrates the events into the new
+            # folder and leaves the old one behind, untouched (A7, 2026-12-09).
+            foreach ($Name in @("EventSettings", "Settings")) {
+
+                $Folder = Join-Path $UserDir.FullName "AppData\Roaming\dslrBooth\$Name"
+                if (-not (Test-Path $Folder)) { continue }
+
+                # -Filter matches longer extensions as well (the .lcfg.backup
+                # the booth software keeps next to each event), through the
+                # short file names: the extension is checked again.
+                Get-ChildItem -Path $Folder -Filter "*.lcfg" -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension -eq ".lcfg" }
+            }
+        }
+    )
+}
+
+function Set-EventSettings {
+
+    $Wanted = @($script:BoothSettings | Where-Object { $_.key })
+    if ($Wanted.Count -eq 0) {
+        $script:BoothSettingsStatus = $null
+        return
+    }
+
+    $Files = @(Get-EventSettingsFiles)
+    $Ok = 0
+    $Errors = @()
+
+    foreach ($File in $Files) {
+
+        # Right already, and untouched since the last pass.
+        if ($script:BoothSettingsSeen[$File.FullName] -eq "$($File.Length)/$($File.LastWriteTimeUtc.Ticks)") {
+            $Ok++
+            continue
+        }
+
+        try {
+            $Bytes = [IO.File]::ReadAllBytes($File.FullName)
+            $Bom = $Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF
+            $Skip = if ($Bom) { 3 } else { 0 }
+            $Text = [Text.Encoding]::UTF8.GetString($Bytes, $Skip, $Bytes.Length - $Skip)
+
+            $New = $Text
+            $Done = @()
+
+            foreach ($Setting in $Wanted) {
+
+                $Value = if ($Setting.value -is [bool]) { "$([bool]$Setting.value)".ToLower() }
+                    else { ConvertTo-Json -InputObject $Setting.value -Compress }
+
+                # The entry as the file has it: "<key>": <value>, the value
+                # being a JSON string when it is quoted (a comma inside it must
+                # not cut the match short) and otherwise everything up to the
+                # end of the line or of the object. The first occurrence only:
+                # these settings are at the top level of the file, not in one
+                # of its nested objects.
+                $Match = [regex]::Match($New, '("' + [regex]::Escape($Setting.key) + '"\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\r\n]+)')
+                if (-not $Match.Success) { continue }
+
+                $Current = $Match.Groups[2].Value.Trim()
+                if ($Current -eq $Value) { continue }
+
+                $New = $New.Remove($Match.Groups[2].Index, $Match.Groups[2].Length).Insert($Match.Groups[2].Index, $Value)
+                $Done += "$($Setting.key) $Current -> $Value"
+            }
+
+            if ($Done.Count -gt 0) {
+                [IO.File]::WriteAllBytes($File.FullName, (New-Object Text.UTF8Encoding($Bom)).GetBytes($New))
+                $script:BoothSettingsFixed++
+                Write-Log "Event settings ($($File.Name)): $($Done -join ', ')"
+            }
+
+            # The size and date as they are now, written file included.
+            $Written = Get-Item -Path $File.FullName -ErrorAction Stop
+            $script:BoothSettingsSeen[$File.FullName] = "$($Written.Length)/$($Written.LastWriteTimeUtc.Ticks)"
+            $Ok++
+        }
+        catch {
+            # e.g. the booth software has this event open
+            $Errors += [PSCustomObject]@{ file = $File.Name; error = $_.Exception.Message }
+            Write-Log "Event settings error ($($File.Name)): $($_.Exception.Message)"
+        }
+    }
+
+    $script:BoothSettingsStatus = [PSCustomObject]@{
+        # The booleans as JSON writes them (true, not True), text as it is.
+        settings = @($Wanted | ForEach-Object { "$($_.key)=$(if ($_.value -is [bool]) { "$($_.value)".ToLower() } else { $_.value })" })
+        events   = $Files.Count
+        ok       = $Ok
+        fixed    = $script:BoothSettingsFixed
+        failed   = @($Errors)
     }
 }
 
@@ -3623,6 +3750,10 @@ function Set-KioskSettings {
 $LastCheckedSha = $null
 $NextUpdateCheck = Get-Date
 
+# The event files are checked every minute: the synchronisation brings an
+# event back from the cloud with the setting the booth software ignores.
+$NextSettingsCheck = Get-Date
+
 # Heartbeat round-trip (ms) and consecutive failures, reported in "network".
 $LastHeartbeatMs = $null
 $FailedHeartbeats = 0
@@ -4044,10 +4175,29 @@ while ($true) {
     # Welcome video the booth software had open when it was copied (file in
     # use, e.g. LumaBooth already started): retried every 15 minutes instead
     # of only at the next power-on.
-    if ($SetupDone.video -and $StartScreenStatus -and @($StartScreenStatus.targets | Where-Object { -not $_.ok }).Count -gt 0 -and (Get-Date) -ge $NextVideoRetry) {
+    #
+    # And retried when the place it belongs to has moved. The video is
+    # installed once, next to the booth software; upgrading a booth from
+    # dslrBooth 7 to LumaBooth 8 changes that folder, while the install
+    # recorded as done still points at the old one, still there, still
+    # reported fine. A7 was upgraded on 2026-12-09 and lost its welcome video
+    # that way: the file sat in the dslrBooth profile, where LumaBooth 8 never
+    # looks, and nothing said so. The folders wanted now are therefore
+    # compared with the ones that were installed.
+    if ($SetupDone.video -and $StartScreenStatus -and (Get-Date) -ge $NextVideoRetry) {
         $NextVideoRetry = (Get-Date).AddMinutes(15)
-        try { Install-StartScreenVideo; Save-SetupStatus }
-        catch { Write-Log "Welcome video retry error: $($_.Exception.Message)" }
+
+        $Installed = @($StartScreenStatus.targets | ForEach-Object { "$($_.path)" })
+        $Wanted = @(try { Get-StartScreenTargets | ForEach-Object { "$($_.path)" } } catch { $Installed })
+
+        $Failed = @($StartScreenStatus.targets | Where-Object { -not $_.ok }).Count -gt 0
+        $Moved = @($Wanted | Where-Object { $Installed -notcontains $_ }).Count -gt 0
+
+        if ($Failed -or $Moved) {
+            if ($Moved) { Write-Log "Welcome video: the booth software moved, installing it again" }
+            try { Install-StartScreenVideo; Save-SetupStatus }
+            catch { Write-Log "Welcome video retry error: $($_.Exception.Message)" }
+        }
     }
 
     # Printer plugged in before its driver was installed: queue repaired (see
@@ -4092,6 +4242,12 @@ while ($true) {
         $NextConfigCheck = (Get-Date).AddMinutes(1)
         try { Update-BoothConfig; Update-ComputerName }
         catch { Write-Log "Booth config check error: $($_.Exception.Message)" }
+    }
+
+    if ($SetupDone.config -and (Get-Date) -ge $NextSettingsCheck) {
+        $NextSettingsCheck = (Get-Date).AddMinutes(1)
+        try { Set-EventSettings }
+        catch { Write-Log "Event settings error: $($_.Exception.Message)" }
     }
 
     if ((Get-Date) -ge $NextUpdateCheck) {
