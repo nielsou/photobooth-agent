@@ -534,7 +534,7 @@ function firewallChecks(firewall) {
   if (!firewall) return [];
   if (firewall.error) return [check(false, "Pare-feu : vérification en échec", `${firewall.error}\nVérifié le ${formatDate(firewall.checkedAt)}`)];
   const apps = asList(firewall.apps);
-  if (apps.length === 0) return [check(null, "Pare-feu : LumaBooth / dslrBooth introuvable", `Vérifié le ${formatDate(firewall.checkedAt)}`)];
+  if (apps.length === 0) return [check(null, "Pare-feu : LumaBooth introuvable", `Vérifié le ${formatDate(firewall.checkedAt)}`)];
   return apps.map((a) => {
     const errors = asList(a.errors);
     const lastFix = asList(a.lastFix);
@@ -610,7 +610,7 @@ function driverChecks(drivers) {
 function videoCheck(video, software) {
   if (!video) return null;
   const targets = asList(video.targets);
-  if (targets.length === 0) return check(false, "Vidéo d'accueil : ni dslrBooth ni LumaBooth trouvé");
+  if (targets.length === 0) return check(false, "Vidéo d'accueil : LumaBooth introuvable");
   const title = [
     ...targets.map((t) => `${t.ok ? "OK" : "ERREUR"} ${t.path}${t.error ? " : " + t.error : ""}`),
     // 1.50.0: where LumaBooth keeps its voice packs, and which ones are there.
@@ -889,12 +889,12 @@ function cameraCell(camera) {
   if (camera === undefined) return el("span", { class: "hint" }, "?");
   if (!camera || !camera.expected) {
     const seen = asList(camera && camera.present);
-    return el("span", { class: "hint", title: `Vue par Windows : ${seen.join(", ") || "aucune"}` }, "Jamais utilisée par dslrBooth");
+    return el("span", { class: "hint", title: `Vue par Windows : ${seen.join(", ") || "aucune"}` }, "Jamais utilisée par LumaBooth");
   }
   const title = [
     `Caméra du booth : ${camera.expected}`,
     `Vue par Windows : ${asList(camera.present).join(", ") || "aucune"}`,
-    camera.ok ? null : "Ouvrir le booth et allumer la caméra, puis relancer dslrBooth.",
+    camera.ok ? null : "Ouvrir le booth et allumer la caméra, puis relancer LumaBooth.",
   ].filter(Boolean).join("\n");
   return el("ul", { class: "printers", title },
     el("li", {}, badge(camera.ok ? "Branchée" : "Absente", camera.ok ? "ok" : "bad"), el("span", {}, camera.expected)));
@@ -1060,7 +1060,7 @@ for (const button of document.querySelectorAll("#tabs button")) {
 }
 
 function triggerLabels(alert) {
-  if (alert.id === "camera") return ["Appareil photo du booth non détecté pendant ~1 min (dslrBooth lancé)"];
+  if (alert.id === "camera") return ["Appareil photo du booth non détecté pendant ~1 min (LumaBooth lancé)"];
   const labels = asList(alert.codes).map((code) => {
     return `${dnpLabel(code)} (${code})${alert.withPrintsLeft ? ", avec des tirages restants (agent ≥ 1.56.0)" : ""}`;
   });
@@ -1389,7 +1389,7 @@ function cameraCard(booths, types) {
   return el("article", { class: "config-card" },
     el("h2", {}, "Appareil photo"),
     el("p", { class: "hint" },
-      "L'appareil que dslrBooth utilise (le dernier qu'il a connecté) et s'il est vu par Windows. S'il reste introuvable environ 1 min alors que dslrBooth tourne, le booth affiche un popup rouge « Photobooth à l'arrêt » : sur les Cinebooth, ouvrir le booth et allumer l'appareil ; sur les Signature, appeler le technicien."),
+      "L'appareil que LumaBooth utilise (le dernier qu'il a connecté) et s'il est vu par Windows. S'il reste introuvable environ 1 min alors que LumaBooth tourne, le booth affiche un popup rouge « Photobooth à l'arrêt » : sur les Cinebooth, ouvrir le booth et allumer l'appareil ; sur les Signature, appeler le technicien."),
     rows.length === 0 ? el("p", { class: "hint" }, "Aucun booth.") : el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {}, el("th", {}, "Booth"), el("th", {}, "Appareil"), el("th", {}, "Popup si non détecté"))),
