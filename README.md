@@ -113,8 +113,12 @@ time the booth reported.
 (`printerAlert`: paper jam, no paper, camera missing...) and it lasts (1 to 10 min
 depending on the problem, `ALERT_RULES`), `/api/heartbeat` sends one WhatsApp message
 through Twilio, to each referent in `ALERT_WHATSAPP_TO`. Low paper, and the end of the
-roll on Cinebooth 150 (not reloaded), are never sent. The same problem is sent again
-only if it comes back more than 10 min after it was solved. One number refusing the
+roll on Cinebooth 150 (not reloaded), are never sent. A second
+message says when a problem that was sent is over ("RÉGLÉ - Bourrage papier, au bout de
+12 min"): seen working for 2 min, LumaBooth open, the camera or the printer answering. A
+booth that goes off or whose LumaBooth closes says nothing, and after an hour it is
+dropped. The same problem is sent again if it comes back after that message, or more
+than 10 min after it was last seen. One number refusing the
 message does not stop the others; all of them refusing is retried at the next
 heartbeat, five times.
 
