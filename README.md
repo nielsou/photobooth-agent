@@ -494,13 +494,17 @@ Google's gradual rollouts. Waking it (`updater.exe --wake --system`, as Google's
 task does) is the fallback; until 1.63.0 `--system` was missing, and it did nothing while
 reporting success. Nothing is downloaded by the agent and nothing restarts; a Chrome that
 was open runs the new version the next time it is opened.
+When Google's updater is gone from the booth (service or component missing, SIGNATURE-4 on
+2026-12-10), Chrome is installed again over itself with Google's own installer (agent >=
+1.65.0, `Start-ChromeRepair`): downloaded by BITS in low priority, refused unless signed by
+Google, installed without a window; Chrome is neither opened nor closed.
 A Google Update policy explicitly set to 0 (`UpdateDefault`, or Chrome's own
 app id) blocks every update, so the agent puts it back to 1 — forcing updates means
 lifting that. Reported in `chromeUpdate` (version, previous version when it changed,
 which updater, policies lifted), the version read again at each heartbeat (agent >=
 1.63.0: the update ends well after it was started), and since 1.64.0 `latest` (what
 Google offered this booth) and `state` (checking, installing, installed, current, woken,
-failed). The "Programmes" column shows it
+repairing, failed). The "Programmes" column shows it
 on the same line as Notepad++, in orange when the booth is older than every version
 Google currently serves (`lib/chrome.js`: a version is rolled out little by little,
 so two booths a few builds apart can both be up to date).

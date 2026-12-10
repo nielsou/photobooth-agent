@@ -683,7 +683,7 @@ function chromeCheck(chrome) {
   const late = Boolean(target);
   const title = [
     `Chrome ${chrome.version || "?"}${chrome.previous ? ` (depuis ${chrome.previous})` : ""}`,
-    late ? `En retard : Google en est à ${target}${chrome.state === "installing" ? ", mise à jour en cours" : ""}` : null,
+    late ? `En retard : Google en est à ${target}${["installing", "repairing"].includes(chrome.state) ? ", mise à jour en cours" : ""}` : null,
     `Mise à jour demandée à chaque démarrage à ${chrome.updater || "l'updater Google"}`,
     asList(chrome.policyFixed).length ? "Mises à jour Chrome réactivées (elles étaient bloquées par une stratégie)" : null,
     when,

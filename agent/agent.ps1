@@ -3542,6 +3542,9 @@ $ChromeUpdatePolicy = "Update{8A69D345-D564-463C-AFF1-A69D9E530F96}"
 $ChromeAppId = "{8A69D345-D564-463C-AFF1-A69D9E530F96}"
 # The update under way: the updater's COM object, and when it was asked.
 $ChromeJob = $null
+# Chrome being installed again, because Google's updater is gone.
+$ChromeRepair = $null
+$ChromeMsiUrl = "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
 
 # The version installed. chrome.exe itself can be older: updated while open,
 # Chrome only swaps it the next time it is opened.
@@ -3594,7 +3597,7 @@ function Get-ChromeStatus {
 function Update-Chrome {
     $Before = Get-ChromeVersion
     # Chrome not installed on this booth: nothing to keep up to date.
-    if (-not $Before) { return }
+    if (-not $Before -or $ChromeRepair) { return }
 
     # A policy set to 0 blocks every update: forcing them means lifting it.
     $PolicyFixed = @()
@@ -3630,6 +3633,17 @@ function Update-Chrome {
         Write-Log "Chrome update: Google's updater cannot be asked ($($_.Exception.Message)), woken instead"
         # Said on the dashboard: SIGNATURE-4 stayed on 155 without a word.
         $script:ChromeUpdate.error = "Google's updater cannot be asked: $($_.Exception.Message)"
+
+        # Service (80070424) or component (80040154) gone: Chrome will never be
+        # updated again on this booth, unless it is installed again over itself.
+        if ($_.Exception.Message -match "80070424|80040154") {
+            try { Start-ChromeRepair; return }
+            catch {
+                $script:ChromeRepair = $null
+                $script:ChromeUpdate.error = "Chrome cannot be installed again: $($_.Exception.Message)"
+                Write-Log $script:ChromeUpdate.error
+            }
+        }
     }
 
     # Second best: the updater woken, free to find nothing to do yet.
@@ -3641,6 +3655,75 @@ function Update-Chrome {
         catch { $script:ChromeUpdate.error = "$($_.Exception.Message)" }
     }
     else { $script:ChromeUpdate.error = "no Google updater found" }
+}
+
+# Chrome installed again over itself by Google's own installer, which brings
+# the updater back (SIGNATURE-4, 2026-12-10). It may be in the middle of an
+# event: downloaded in low priority (only the bandwidth nobody uses), installed
+# without a window, Chrome neither opened nor closed, Windows not restarted.
+function Start-ChromeRepair {
+    $File = "$AgentDir\media\chrome.msi"
+    New-Item -ItemType Directory -Path (Split-Path $File) -Force | Out-Null
+    Get-BitsTransfer -Name "PhotoboothChrome" -ErrorAction SilentlyContinue | Remove-BitsTransfer -ErrorAction SilentlyContinue
+    Remove-Item $File -Force -ErrorAction SilentlyContinue
+
+    $Job = Start-BitsTransfer -Source $ChromeMsiUrl -Destination $File -DisplayName "PhotoboothChrome" -Priority Low -Asynchronous -ErrorAction Stop
+    $script:ChromeRepair = [PSCustomObject]@{ file = $File; job = $Job.JobId; since = Get-Date; process = $null; shortcut = $false }
+    $script:ChromeUpdate.state = "repairing"
+    $script:ChromeUpdate.error = $null
+    Write-Log "Chrome: Google's updater is missing, downloading Chrome to install it again"
+}
+
+# Called at each heartbeat, never waits.
+function Step-ChromeRepair {
+    if (-not $ChromeRepair) { return }
+    $Link = "$env:PUBLIC\Desktop\Google Chrome.lnk"
+
+    try {
+        if (-not $ChromeRepair.process) {
+            $Job = Get-BitsTransfer -JobId $ChromeRepair.job -ErrorAction Stop
+
+            if ("$($Job.JobState)" -in @("Error", "Cancelled")) { throw "download failed: $($Job.ErrorDescription)" }
+            if ("$($Job.JobState)" -ne "Transferred") {
+                if (((Get-Date) - $ChromeRepair.since).TotalHours -gt 6) { throw "download not finished after 6 h ($($Job.JobState))" }
+                return
+            }
+
+            Complete-BitsTransfer -BitsJob $Job -ErrorAction Stop
+            $Signature = Get-AuthenticodeSignature -FilePath $ChromeRepair.file
+            if ("$($Signature.Status)" -ne "Valid" -or $Signature.SignerCertificate.Subject -notmatch '(^|, )O=Google LLC(,|$)') {
+                throw "installer not signed by Google ($($Signature.Status)), refused"
+            }
+
+            Write-Log "Chrome: installing again, silently"
+            $ChromeRepair.shortcut = Test-Path $Link
+            $ChromeRepair.process = Start-Process -FilePath "$env:WINDIR\System32\msiexec.exe" -WindowStyle Hidden -PassThru -ErrorAction Stop `
+                -ArgumentList "/i `"$($ChromeRepair.file)`" /qn /norestart REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=Disable"
+            # Read now, or the exit code is lost once the process has ended.
+            $null = $ChromeRepair.process.Handle
+            return
+        }
+
+        if (-not $ChromeRepair.process.HasExited) { return }
+
+        $Code = $ChromeRepair.process.ExitCode
+        if ($Code -notin @(0, 3010)) { throw "installer ended with code $Code" }
+
+        # No new icon on the booth's desktop.
+        if (-not $ChromeRepair.shortcut) { Remove-Item $Link -Force -ErrorAction SilentlyContinue }
+        $ChromeUpdate.state = "installed"
+        Write-Log "Chrome installed again ($(Get-ChromeVersion))"
+    }
+    catch {
+        $ChromeUpdate.state = "failed"
+        $ChromeUpdate.error = "Chrome cannot be installed again: $($_.Exception.Message)"
+        Write-Log $ChromeUpdate.error
+    }
+
+    Get-BitsTransfer -Name "PhotoboothChrome" -ErrorAction SilentlyContinue | Remove-BitsTransfer -ErrorAction SilentlyContinue
+    Remove-Item $ChromeRepair.file -Force -ErrorAction SilentlyContinue
+    $script:ChromeRepair = $null
+    Save-SetupStatus
 }
 
 # Called at each heartbeat: the update goes on in Google's own service, the
@@ -4444,7 +4527,7 @@ while ($true) {
         catch { Write-Log "Stickers error: $($_.Exception.Message)" }
     }
 
-    try { Step-ChromeUpdate }
+    try { Step-ChromeUpdate; Step-ChromeRepair }
     catch { Write-Log "Chrome update error: $($_.Exception.Message)" }
 
     # Printer plugged in before its driver was installed: queue repaired (see
