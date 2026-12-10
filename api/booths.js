@@ -11,6 +11,16 @@ const COMPUTER_NAME_PATTERN = /^(?=.*[A-Z-])[A-Z0-9-]{1,15}$/;
 // The agent posts every 30 s; a booth is offline after 3 missed heartbeats.
 const OFFLINE_AFTER_SECONDS = 180;
 
+// Booths online first, by name ("SIGNATURE-4" before "SIGNATURE-10"); then the
+// offline ones, the last seen first and those never seen at the end.
+const byName = new Intl.Collator("fr", { numeric: true, sensitivity: "base" }).compare;
+function byPresence(a, b) {
+  if (a.online !== b.online) return b.online - a.online;
+  const age = (booth) => booth.ageSeconds ?? Infinity;
+  if (!a.online && age(a) !== age(b)) return age(a) - age(b);
+  return byName(a.boothId, b.boothId);
+}
+
 
 // GET /api/booths
 // Authorization: Bearer <DASHBOARD_TOKEN>
@@ -51,8 +61,7 @@ export async function GET(request) {
         online: ageSeconds !== null && ageSeconds <= OFFLINE_AFTER_SECONDS,
       };
     })
-    // Booths switched on first, then by name.
-    .sort((a, b) => (b.online - a.online) || a.boothId.localeCompare(b.boothId));
+    .sort(byPresence);
 
   return json({
     serverTime: new Date(now).toISOString(),
