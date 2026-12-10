@@ -216,11 +216,20 @@ function printerReady(p) {
     && !problems.some(([label]) => label === "Impression");
 }
 
+// How long a DNP printer has been in trouble ("depuis 12 min"). `since` is
+// what the server saw; already there when the booth came on: "au moins".
+function statusSince(code, since) {
+  if (!since || since.code !== code || code < 1000) return null;
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(since.since)) / 1000));
+  return el("span", { class: "hint since", title: `Depuis le ${formatDate(since.since)}${since.atLeast ? " ou avant" : ""}` },
+    `depuis ${since.atLeast ? "au moins " : ""}${seconds < 60 ? "1 min" : formatDuration(seconds)}`);
+}
+
 // The printer's name carries its state: green when all is well, and then
 // nothing else is said. What does not prevent printing ("Veille",
 // "Impression") is in the tooltip; a problem has its own badge beside it.
 // `strip`: the secondary printer badge, on the line of the main printer.
-function printersCell(boothId, printers, strip, stripMain) {
+function printersCell(boothId, printers, strip, stripMain, since) {
   const list = asList(printers).filter((p) => !VIRTUAL_PRINTER.test(p.name || ""));
 
   if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
@@ -240,6 +249,7 @@ function printersCell(boothId, printers, strip, stripMain) {
       el("div", { class: "printer-line" },
         el("span", { class: `badge ${kind} printer-name`, title }, p.name || "?"),
         ...trouble.map(([label, severity]) => badge(label, severity)),
+        statusSince(p.dnp?.statusCode, since),
         p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
       ),
       el("div", { class: "printer-line" },
@@ -931,7 +941,7 @@ function boothRow(booth) {
     el("td", {}, cameraCell(s.camera)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main),
+      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
     el("td", {}, forget),
@@ -965,6 +975,9 @@ function showLogin() {
   $("tabs").hidden = true;
   $("view-config").hidden = true;
   $("view-stats").hidden = true;
+  $("view-history").hidden = true;
+  $("history").replaceChildren();
+  historyData = null;
   $("booths").replaceChildren();
   $("stats").replaceChildren();
   $("fleet").hidden = true;
@@ -1033,6 +1046,7 @@ async function refresh() {
     const open = new Set([...document.querySelectorAll("details.jobs[open]")].map((d) => d.dataset.key));
     $("booths").replaceChildren(...booths.map(boothRow));
     $("stats").replaceChildren(...statsRows(booths));
+    if (currentTab === "history" && historyData) loadHistory();
     for (const d of document.querySelectorAll("details.jobs")) d.open = open.has(d.dataset.key);
   } catch (error) {
     showError(error.message);
@@ -1060,7 +1074,7 @@ $("login").addEventListener("submit", (event) => {
 });
 
 // Tabs: booths table / read-only popup configuration.
-const TABS = ["booths", "stats", "config"];
+const TABS = ["booths", "history", "stats", "config"];
 let currentTab = TABS.find((tab) => location.hash === `#${tab}`) || "booths";
 let configLoaded = false;
 
@@ -1072,6 +1086,8 @@ function showTab(tab) {
   }
   try { history.replaceState(null, "", tab === "booths" ? location.pathname : `#${tab}`); } catch { /* ignore */ }
   if (tab === "config") loadConfig();
+  if (tab === "history") loadHistory();
+  else hideTip();
 }
 
 for (const button of document.querySelectorAll("#tabs button")) {
@@ -1425,6 +1441,192 @@ async function loadConfig() {
     brightnessRange = boothsData.brightnessRange || brightnessRange;
     $("config").replaceChildren(smartFlashCard(boothsData.booths), cameraCard(boothsData.booths, data.types), renameCard(boothsData.booths), mediaEndsCard(data.mediaEnds), codesCard(data.codesSeen, data.types), ...asList(data.types).map(typeCard));
     configLoaded = true;
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+// Historique tab: when each booth was on (api/history.js, lib/history.js).
+const PERIODS = { day: "24 h", week: "7 jours", month: "30 jours" };
+const PERIOD_DAYS = { day: 1, week: 7, month: 30 };
+const STATES = { on: "Allumé", alone: "Allumé, sans internet", off: "Éteint", unknown: "Pas encore suivi" };
+let historyPeriod = "week";
+let historyData = null;
+const historyOpen = new Set();
+
+const midnight = (time, days = 0) => {
+  const date = new Date(time);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days).getTime();
+};
+const formatHour = (time) => new Date(time).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const formatDay = (time) => new Date(time).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+const minutes = (ms) => (ms < 60000 ? "< 1 min" : formatDuration(Math.floor(ms / 60000) * 60));
+
+// A booth's segments ([start, end, kind], seconds, only while on) as
+// intervals covering `from` to `to` without a hole: { from, to, state }, ms.
+// `start`: when the recording began, nothing is known before.
+function historyIntervals(segments, from, to, start) {
+  const out = [];
+  let at = from;
+  const push = (end, state) => {
+    if (end <= at) return;
+    const last = out.at(-1);
+    if (last && last.state === state) last.to = end;
+    else out.push({ from: at, to: end, state });
+    at = end;
+  };
+  const silent = (end) => { push(Math.min(end, start), "unknown"); push(end, "off"); };
+
+  for (const [begin, finish, kind] of asList(segments)) {
+    if (finish * 1000 <= from || begin * 1000 >= to) continue;
+    silent(Math.max(begin * 1000, from));
+    push(Math.min(finish * 1000, to), kind ? "alone" : "on");
+  }
+  silent(to);
+  return out;
+}
+
+const isOn = (interval) => interval.state === "on" || interval.state === "alone";
+const onTime = (intervals) => intervals.filter(isOn).reduce((sum, i) => sum + i.to - i.from, 0);
+
+// Labelled marks under which the strips are read: hours, or days.
+function historyTicks(from, to, period) {
+  const ticks = [];
+  if (period === "day") {
+    for (let t = midnight(from); t < to; t += 3600000) {
+      if (t > from && new Date(t).getHours() % 6 === 0) ticks.push({ at: t, label: `${new Date(t).getHours()} h` });
+    }
+    return ticks;
+  }
+  const step = period === "month" ? 7 : 1;
+  for (let t = midnight(from); t < to; t = midnight(t, step)) {
+    const label = period === "month"
+      ? new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })
+      : new Date(t).toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", "");
+    ticks.push({ at: t, label });
+  }
+  return ticks;
+}
+
+const place = (from, to, start, end) => `left:${(100 * (from - start)) / (end - start)}%;width:${(100 * (to - from)) / (end - start)}%`;
+
+// One booth over `start` to `end`. Hovering or tapping anywhere on it says
+// what the booth was doing then, not only on the thin marks.
+function historyStrip(name, intervals, start, end, ticks) {
+  const summary = intervals.filter(isOn).map((i) => `${formatDay(i.from)} ${formatHour(i.from)} – ${formatHour(i.to)}`).join(", ");
+  const strip = el("div", { class: "strip", role: "img", ariaLabel: `${name} allumé : ${summary || "jamais sur la période"}` },
+    ...intervals.map((i) => el("div", { class: `strip-${i.state}`, style: place(i.from, i.to, start, end) })),
+    ...ticks.map((t) => el("div", { class: "strip-tick", style: `left:${(100 * (t.at - start)) / (end - start)}%` })));
+
+  const show = (event) => {
+    const box = strip.getBoundingClientRect();
+    const at = start + ((event.clientX - box.left) / box.width) * (end - start);
+    const interval = intervals.find((i) => at >= i.from && at < i.to);
+    if (!interval) return hideTip();
+    const sameDay = midnight(interval.from) === midnight(interval.to);
+    showTip(event, STATES[interval.state], [
+      name,
+      `${formatDay(interval.from)} ${formatHour(interval.from)} → ${sameDay ? "" : `${formatDay(interval.to)} `}${formatHour(interval.to)}`,
+      minutes(interval.to - interval.from),
+    ]);
+  };
+  strip.addEventListener("pointermove", show);
+  strip.addEventListener("pointerdown", show);
+  strip.addEventListener("pointerleave", hideTip);
+  return strip;
+}
+
+function showTip(event, title, lines) {
+  const tip = $("tip");
+  tip.replaceChildren(el("strong", {}, title), ...lines.map((line) => el("div", {}, line)));
+  tip.hidden = false;
+  const width = tip.offsetWidth;
+  tip.style.left = `${Math.max(8, Math.min(event.clientX + 12, innerWidth - width - 8))}px`;
+  tip.style.top = `${event.clientY + 16 + tip.offsetHeight > innerHeight ? event.clientY - tip.offsetHeight - 12 : event.clientY + 16}px`;
+}
+
+function hideTip() { $("tip").hidden = true; }
+
+function historyAxis(start, end, ticks) {
+  return el("div", { class: "history-row history-axis" },
+    el("div", {}),
+    el("div", { class: "axis" }, // Too close to the right edge, a label would run over the totals.
+      ...ticks.filter((t) => (t.at - start) / (end - start) < 0.94).map((t) => el("span", { style: `left:${(100 * (t.at - start)) / (end - start)}%` }, t.label))),
+    el("div", { class: "num hint" }, "Allumé"));
+}
+
+// One booth day by day, newest first: the figures behind its strip.
+function historyDays(booth, segments, now, start) {
+  const hours = [6, 12, 18];
+  const days = [];
+  for (let n = 0; n < Math.max(2, PERIOD_DAYS[historyPeriod]); n++) {
+    const from = midnight(now, -n);
+    const to = midnight(now, 1 - n);
+    if (to <= start && !asList(segments).some(([begin]) => begin * 1000 < to)) break;
+    const intervals = historyIntervals(segments, from, Math.min(to, now), start);
+    const on = intervals.filter(isOn);
+    const ticks = hours.map((h) => ({ at: new Date(from).setHours(h), label: `${h} h` }));
+    if (n === 0) days.push(historyAxis(from, to, ticks));
+    days.push(el("div", { class: "history-row" },
+      el("div", {}, formatDay(from),
+        el("div", { class: "hint" }, on.length ? `${formatHour(on[0].from)} – ${on.at(-1).to >= now - 1000 ? "en cours" : formatHour(on.at(-1).to)}` : "éteint")),
+      historyStrip(booth.boothId, intervals, from, to, ticks),
+      el("div", { class: "num" }, on.length ? minutes(onTime(intervals)) : "—")));
+  }
+  return el("div", { class: "history-days" }, ...days);
+}
+
+function renderHistory() {
+  if (!historyData) return;
+  hideTip();
+  const { now, since, histories, booths } = historyData;
+  const start = since ? Date.parse(since) : now;
+  const from = historyPeriod === "day" ? now - 86400000 : midnight(now, 1 - PERIOD_DAYS[historyPeriod]);
+  const ticks = historyTicks(from, now, historyPeriod);
+
+  const rows = booths.map((booth) => {
+    // A booth online right now is on up to this minute.
+    const segments = asList(histories[booth.boothId]).map((s) => [...s]);
+    if (booth.online && segments.length) segments.at(-1)[1] = Math.floor(now / 1000);
+    const intervals = historyIntervals(segments, from, now, start);
+    const open = historyOpen.has(booth.boothId);
+    const toggle = el("button", {
+      type: "button",
+      class: "history-name",
+      ariaExpanded: String(open),
+      title: "Voir jour par jour",
+      onclick: () => {
+        if (open) historyOpen.delete(booth.boothId); else historyOpen.add(booth.boothId);
+        renderHistory();
+      },
+    }, `${open ? "▾" : "▸"} ${booth.boothId}`);
+    const total = onTime(intervals);
+    return el("div", { class: "history-booth" },
+      el("div", { class: "history-row" },
+        toggle,
+        historyStrip(booth.boothId, intervals, from, now, ticks),
+        el("div", { class: "num" }, total ? minutes(total) : "—")),
+      open ? historyDays(booth, segments, now, start) : null);
+  });
+
+  $("history").replaceChildren(
+    el("div", { class: "history-head" },
+      el("div", { class: "periods" }, ...Object.entries(PERIODS).map(([id, label]) => el("button", {
+        type: "button",
+        class: id === historyPeriod ? "active" : "",
+        onclick: () => { historyPeriod = id; renderHistory(); },
+      }, label))),
+      el("div", { class: "legend" }, ...["on", "alone", "off"].map((state) =>
+        el("span", {}, el("span", { class: `swatch strip-${state}` }), STATES[state])))),
+    el("div", { class: "history-card" }, historyAxis(from, now, ticks), ...rows),
+    el("p", { class: "hint" }, `Suivi depuis le ${formatDate(since)}. Touche un photobooth pour le voir jour par jour.`));
+}
+
+async function loadHistory() {
+  try {
+    const [data, boothsData] = await Promise.all([api("/api/history"), api("/api/booths")]);
+    historyData = { now: Date.parse(data.serverTime), since: data.since, histories: data.booths || {}, booths: asList(boothsData.booths) };
+    renderHistory();
   } catch (error) {
     showError(error.message);
   }

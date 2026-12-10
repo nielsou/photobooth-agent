@@ -2,7 +2,7 @@ import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { BOOTH_TYPES, DNP_CODES, BRIGHTNESS_RANGE } from "../lib/printer-alerts.js";
 import { getChromeHead } from "../lib/chrome.js";
-import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename } from "../lib/store.js";
+import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename, getHistories } from "../lib/store.js";
 
 // Windows computer name: 1 to 15 letters, digits or hyphens, not only digits.
 const COMPUTER_NAME_PATTERN = /^(?=.*[A-Z-])[A-Z0-9-]{1,15}$/;
@@ -21,11 +21,12 @@ export async function GET(request) {
   let lightsSettings;
   let renames;
   let chromeHead;
+  let histories;
   try {
     const denied = await authorizeDashboard(request);
     if (denied) return denied;
 
-    [records, types, codesSeen, smartFlashOff, lightsSettings, renames, chromeHead] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames(), getChromeHead()]);
+    [records, types, codesSeen, smartFlashOff, lightsSettings, renames, chromeHead, histories] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames(), getChromeHead(), getHistories()]);
   } catch (error) {
     console.error(error);
     return json({ error: "Storage unavailable" }, 503);
@@ -44,6 +45,7 @@ export async function GET(request) {
         smartFlash: !(record.boothId in smartFlashOff),
         lightsSettings: lightsSettings[record.boothId] || null,
         rename: renames[record.boothId] || null,
+        printerSince: histories[record.boothId]?.printer || null,
         ageSeconds,
         online: ageSeconds !== null && ageSeconds <= OFFLINE_AFTER_SECONDS,
       };

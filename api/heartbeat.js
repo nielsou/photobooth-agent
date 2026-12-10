@@ -1,6 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
-import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd } from "../lib/store.js";
+import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory } from "../lib/store.js";
+import { reportingPrinter } from "../lib/history.js";
 import { reportBoothProblem } from "../lib/booth-alerts.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -97,15 +98,21 @@ export async function POST(request) {
     }
   }
 
-  // Paper / ribbon end episodes, with the prints left (best effort). The
-  // first printer reporting a status: a booth has one.
-  const printer = (Array.isArray(status.dnpDevices) ? status.dnpDevices : []).find((device) => Number.isInteger(device?.statusCode));
+  // Paper / ribbon end episodes, with the prints left (best effort).
+  const printer = reportingPrinter(status);
   if (printer) {
     try {
       await trackMediaEnd(boothId, printer, receivedAt);
     } catch (error) {
       console.error(error);
     }
+  }
+
+  // When the booth is on, and since when its printer is in this state (best effort).
+  try {
+    await updateHistory(boothId, status, receivedAt);
+  } catch (error) {
+    console.error(error);
   }
 
   // Email + WhatsApp to the team when the problem lasts (best effort).

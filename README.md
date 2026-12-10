@@ -24,6 +24,7 @@ environment variables and, on each booth, in `C:\ProgramData\PhotoboothAgent\con
 | `VERSION` | Agent version downloaded by the installer |
 | `api/heartbeat.js` | `POST` — receives a booth's `status.json`; `GET` — checks a code (auth: `DASHBOARD_TOKEN`) |
 | `api/booths.js` | `GET` — latest status of every booth; `DELETE ?id=` — forget a booth (auth: `DASHBOARD_TOKEN`) |
+| `api/history.js` | `GET` — when each booth was on (auth: `DASHBOARD_TOKEN`) |
 | `lib/` | Shared code for the API (auth, Redis storage) |
 | `public/` | Static dashboard |
 
@@ -88,6 +89,18 @@ Tapping it opens "Plus que N photos à imprimer" ("Contactez votre référent po
 procéder au changement du papier", or on Cinebooth 150, whose paper is not
 reloaded, "vous pourrez toujours faire des photos numériques"). At 0 the usual
 paper popup opens in full; any printer error takes precedence.
+
+### History: when a booth was on
+
+`lib/history.js`, fed by every heartbeat and kept 90 days (hash `photobooth:history`),
+shown in the dashboard's Historique tab (`/api/history`). A silence longer than 5 min is
+either "off" or "on without internet": LumaBooth starts with the PC, so if the one
+running after the silence was already running before it, the PC never stopped. (A booth
+whose LumaBooth was restarted during an internet outage therefore shows as off.)
+
+The same record says since when the printer has been showing its current status
+("Capot ouvert (1000) depuis 12 min"); "au moins" when it was already there the first
+time the booth reported.
 
 ### Alerts to the team (email + WhatsApp)
 

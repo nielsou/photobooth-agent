@@ -3,6 +3,7 @@
 // fails on any runtime error (e.g. a helper function that no longer exists).
 // Usage: node scripts/check-dashboard.mjs
 import { readFileSync } from "node:fs";
+import { nextHistory } from "../lib/history.js";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 
@@ -54,6 +55,7 @@ const booths = {
   unknownCodesSeen: [4242],
   booths: [
     {
+      printerSince: { code: 1300, since: new Date(Date.parse(now) - 754000).toISOString(), atLeast: false },
       boothId: "ONLINE-FULL", type: "Signature", smartFlash: false, rename: { name: "PHOTOBOOTH-27" }, online: true, ageSeconds: 5, receivedAt: now,
       status: {
         agentVersion: "1.16.0", internet: true, spooler: "Running", printerAlert: "jam", paperOutPopup: true,
@@ -146,10 +148,17 @@ const printerAlerts = {
   ],
 };
 
+const clock = Math.floor(Date.parse(now) / 1000);
+const history = {
+  serverTime: now,
+  since: new Date((clock - 3 * 86400) * 1000).toISOString(),
+  booths: { "ONLINE-FULL": [[clock - 90000, clock - 80000, 0], [clock - 80000, clock - 70000, 1], [clock - 7200, clock - 60, 0]] },
+};
+
 const fetch = async (path) => ({
   status: 200,
   ok: true,
-  json: async () => (String(path).startsWith("/api/printer-alerts") ? printerAlerts : booths),
+  json: async () => (String(path).startsWith("/api/printer-alerts") ? printerAlerts : String(path).startsWith("/api/history") ? history : booths),
 });
 
 const globals = {
@@ -159,13 +168,15 @@ const globals = {
   localStorage: { getItem: () => "token", setItem() {}, removeItem() {} },
   location: { hash: "", pathname: "/" },
   history: { replaceState() {} },
+  innerWidth: 1000,
+  innerHeight: 800,
   confirm: () => false,
   setTimeout: () => 0,
   clearTimeout: () => {},
 };
 
 const run = new Function(...Object.keys(globals),
-  `${source}\nreturn { refresh, loadConfig, boothRow, showTab };`);
+  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyOpen, boothRow, showTab };`);
 
 const app = run(...Object.values(globals));
 
@@ -179,7 +190,7 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "Vidéo, Polices & Stickers : pas d'info"]) {
+for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés"]) {
@@ -193,5 +204,42 @@ await app.loadConfig();
 if (document.getElementById("error").textContent) throw new Error("config: " + document.getElementById("error").textContent);
 const cards = document.getElementById("config").children.length;
 if (cards < 2) throw new Error(`expected config cards, got ${cards}`);
+
+// Historique tab: drawn, one booth opened day by day.
+app.historyOpen.add("ONLINE-FULL");
+await app.loadHistory();
+if (document.getElementById("error").textContent) throw new Error("history: " + document.getElementById("error").textContent);
+const drawn = flatten(document.getElementById("history"));
+for (const expected of ["ONLINE-FULL", "NO-STATUS", "Éteint", "en cours"]) {
+  if (!drawn.includes(expected)) throw new Error(`missing from the history: ${expected}`);
+}
+
+const states = (...args) => app.historyIntervals(...args).map((i) => `${i.state} ${i.from}-${i.to}`).join(", ");
+const same = (got, expected, what) => { if (got !== expected) throw new Error(`${what}: ${got}, expected ${expected}`); };
+same(states([[2, 4, 0], [4, 5, 1], [5, 6, 0]], 0, 8000, 1000), "unknown 0-1000, off 1000-2000, on 2000-4000, alone 4000-5000, on 5000-6000, off 6000-8000", "intervals");
+same(states([[1, 9, 0]], 3000, 7000, 0), "on 3000-7000", "intervals cut to the window");
+same(states([], 0, 5000, 9000), "unknown 0-5000", "intervals before the recording");
+
+// What the server remembers, heartbeat after heartbeat (lib/history.js).
+const at = (minutes) => new Date(Date.UTC(2026, 11, 10, 12, minutes)).toISOString();
+const s0 = Date.parse(at(0)) / 1000;
+const beat = (minutes, lumaMinutes, code, clockOff = 0) => ({
+  timestamp: new Date(Date.parse(at(minutes)) + clockOff).toISOString(),
+  software: lumaMinutes === null ? [] : [{ running: true, startedAt: new Date(Date.parse(at(lumaMinutes)) + clockOff).toISOString() }],
+  dnpDevices: code === null ? [] : [{ statusCode: null }, { statusCode: code }],
+});
+const follow = (...beats) => beats.reduce((record, [minutes, ...rest]) => nextHistory(record, beat(minutes, ...rest), at(minutes)), null);
+const shown = (record) => record.segments.map(([a, b, kind]) => `${(a - s0) / 60}-${(b - s0) / 60}${kind ? "*" : ""}`).join(" ");
+same(shown(follow([0, null, 0], [1, null, 0], [5, null, 0])), "0-5", "heartbeats in a row");
+same(shown(follow([0, null, 0], [60, null, 0])), "0-0 60-60", "off in between");
+same(shown(follow([0, -20, 0], [60, -20, 0])), "-20-0 0-60* 60-60", "on without internet");
+same(shown(follow([0, -20, 0], [60, 50, 0])), "-20-0 50-60* 60-60", "off, then on without internet");
+same(shown(follow([0, -20, 0], [60, 58, 0])), "-20-0 60-60", "off, then on");
+same(shown(follow([0, -20, 0, 3600000], [60, -20, 0, 3600000])), "-20-0 0-60* 60-60", "booth clock one hour ahead");
+const since = (record) => record.printer && `${record.printer.code} ${record.printer.since}${record.printer.atLeast ? "+" : ""}`;
+same(since(follow([0, null, 1000])), `1000 ${at(0)}+`, "status already there");
+same(since(follow([0, null, 0], [1, null, 1000], [2, null, 1000])), `1000 ${at(1)}`, "status kept");
+same(since(follow([0, null, 1000], [60, null, 1000])), `1000 ${at(60)}+`, "status after a power-off");
+same(since(follow([0, null, 1000], [1, null, null])), null, "printer gone");
 
 console.log(`dashboard OK: ${rendered} booth rows, ${cards} configuration cards`);
