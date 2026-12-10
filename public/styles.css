@@ -182,6 +182,7 @@ button.small { font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .mark.ok { color: var(--ok); }
 .mark.bad { color: var(--bad); }
 .mark.warn { color: var(--warn); }
+.check-label .late { color: var(--warn); font-weight: 700; }
 .mark.unknown { color: var(--muted); }
 
 /* Phones: each printer on two lines (name + state / prints left + queue). */
@@ -233,7 +234,7 @@ tr.total td { font-weight: 600; border-top: 2px solid var(--border); }
 tr.offline .badge:not(.keep) { color: var(--muted); background: var(--bg); }
 tr.offline td:not(:first-child) { color: var(--muted); }
 tr.offline .star { color: var(--muted); }
-tr.offline .mark { color: var(--muted); }
+tr.offline .mark, tr.offline .late { color: var(--muted); }
 
 /* Smart Flash on/off switch */
 .switch { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 10px; font-weight: 600; margin-bottom: 3px; white-space: nowrap; }

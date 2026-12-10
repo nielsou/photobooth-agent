@@ -453,14 +453,44 @@ const WINDOW_STATES = {
   hidden: ["Caché", "warn"],
 };
 
-function softwareChecks(software) {
-  return asList(software).map((app) => {
-    const [label, kind] = !app.running ? ["Fermé", "warn"] : WINDOW_STATES[app.window] || ["Ouvert", "ok"];
-    const title = app.running
-      ? `Lancé le ${formatDate(app.startedAt)}${app.window ? "" : " (état de la fenêtre inconnu : popup helper absent)"}`
-      : `${app.app} n'est pas lancé`;
-    return check(true, `${app.app} ${app.version || "?"}`, title, badge(label, kind));
-  });
+// The newest version of each program seen on a booth, switched on or not:
+// the ones behind it are shown in orange.
+let newestVersions = {};
+
+const SHORT_NAMES = { LumaBooth: "Luma" };
+const shortVersion = (version) => String(version || "?").replace(/(\.0)+$/, "");
+
+function programVersions(s) {
+  return [...asList(s.software).map((app) => [app.app, app.version]), ["Agent", s.agentVersion]].filter(([, version]) => version);
+}
+
+function findNewestVersions(booths) {
+  const newest = {};
+  for (const [name, version] of booths.flatMap((booth) => programVersions(booth.status || {}))) {
+    if (!newest[name] || versionBefore(newest[name], version)) newest[name] = version;
+  }
+  return newest;
+}
+
+// The booth software and the agent, on one line to keep the rows short. The
+// window is mentioned only when it is not where it should be.
+function versionsCheck(s) {
+  const isLate = ([name, version]) => Boolean(newestVersions[name]) && versionBefore(version, newestVersions[name]);
+  const versions = programVersions(s);
+  const parts = versions.map((part) => el("span", { class: isLate(part) ? "late" : "" }, `${SHORT_NAMES[part[0]] || part[0]} ${shortVersion(part[1])}`));
+  if (!s.agentVersion) parts.push("Agent ?");
+
+  const windows = asList(s.software).map((app) => [app, ...(!app.running ? ["Fermé", "warn"] : WINDOW_STATES[app.window] || ["Ouvert", "ok"])]);
+  const title = [
+    ...versions.map((part) => `${part[0]} ${part[1]}${isLate(part) ? ` : en retard, la plus récente est ${newestVersions[part[0]]}` : ""}`),
+    ...windows.map(([app, label]) => app.running
+      ? `${app.app} : ${label.toLowerCase()}, lancé le ${formatDate(app.startedAt)}${app.window ? "" : " (état de la fenêtre inconnu : popup helper absent)"}`
+      : `${app.app} n'est pas lancé`),
+  ].join("\n");
+
+  return check(!s.agentVersion ? false : versions.some(isLate) ? "warn" : true,
+    el("span", {}, ...parts.flatMap((part, i) => (i ? [" · ", part] : [part]))), title,
+    ...windows.filter(([, , kind]) => kind !== "ok").map(([, label, kind]) => badge(label, kind)));
 }
 
 // One "Polices" line for both font checks:
@@ -806,8 +836,7 @@ function programsCell(s, type) {
   const known = Boolean(type && s.agentVersion);
   const kiosk = known && type !== "Station mère";
   const items = [
-    ...softwareChecks(s.software),
-    check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
+    versionsCheck(s),
     ...groupChecks(
       videoCheck(s.startScreenVideo, s.software) || (known && "Vidéo"),
       fontsCheck(s.fonts, s.templateFonts) || (known && "Polices"),
@@ -1022,6 +1051,7 @@ async function refresh() {
     boothTypes = data.boothTypes || [];
     brightnessRange = data.brightnessRange || brightnessRange;
     chromeHead = data.chromeHead || null;
+    newestVersions = findNewestVersions(asList(data.booths));
     dnpCodes = data.dnpCodes || dnpCodes;
     flagUnknownCodes(asList(data.unknownCodesSeen));
     const booths = data.booths || [];
