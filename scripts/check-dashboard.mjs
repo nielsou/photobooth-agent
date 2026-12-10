@@ -152,7 +152,10 @@ const clock = Math.floor(Date.parse(now) / 1000);
 const history = {
   serverTime: now,
   since: new Date((clock - 3 * 86400) * 1000).toISOString(),
-  booths: { "ONLINE-FULL": [[clock - 90000, clock - 80000, 0], [clock - 80000, clock - 70000, 1], [clock - 7200, clock - 60, 0]] },
+  booths: { "ONLINE-FULL": {
+    segments: [[clock - 90000, clock - 80000, 0], [clock - 80000, clock - 70000, 1], [clock - 7200, clock - 60, 0]],
+    errors: [[clock - 85000, clock - 84000, "camera"], [clock - 700, clock - 60, 1300]],
+  } },
 };
 
 const fetch = async (path) => ({
@@ -210,7 +213,7 @@ app.historyOpen.add("ONLINE-FULL");
 await app.loadHistory();
 if (document.getElementById("error").textContent) throw new Error("history: " + document.getElementById("error").textContent);
 const drawn = flatten(document.getElementById("history"));
-for (const expected of ["ONLINE-FULL", "NO-STATUS", "Éteint", "en cours"]) {
+for (const expected of ["ONLINE-FULL", "NO-STATUS", "Éteint", "en cours", "Appareil photo non détecté", "Bourrage papier (1300)", "erreur 27 min"]) {
   if (!drawn.includes(expected)) throw new Error(`missing from the history: ${expected}`);
 }
 
@@ -237,6 +240,16 @@ same(shown(follow([0, -20, 0], [60, 50, 0])), "-20-0 50-60* 60-60", "off, then o
 same(shown(follow([0, -20, 0], [60, 58, 0])), "-20-0 60-60", "off, then on");
 same(shown(follow([0, -20, 0, 3600000], [60, -20, 0, 3600000])), "-20-0 0-60* 60-60", "booth clock one hour ahead");
 const since = (record) => record.printer && `${record.printer.code} ${record.printer.since}${record.printer.atLeast ? "+" : ""}`;
+const failed = (record) => record.errors.map(([a, b, error]) => `${(a - s0) / 60}-${(b - s0) / 60} ${error}`).join(", ");
+same(failed(follow([0, null, 0], [1, null, 1000], [2, null, 1000], [3, null, 1400], [4, null, 0], [5, null, 0])), "1-3 1000, 3-4 1400", "errors one after the other");
+same(failed(follow([0, null, 1300], [60, null, 1300], [61, null, 0])), "0-0 1300, 60-61 1300", "error across a power-off");
+same(failed(follow([0, -20, 1300], [60, -20, 1300])), "0-60 1300", "error through an outage");
+same(failed(follow([0, -20, 1300], [1, -20, 1300], [60, -20, 0])), "0-1 1300", "error ended during an outage");
+const last = (extra) => nextHistory(null, { ...beat(0, null, 0), ...extra }, at(0)).errors.map(([, , error]) => error).join();
+same(last({ printerAlert: "camera", camera: { ok: false } }), "camera", "camera missing");
+same(last({ printerAlert: "camera", camera: { ok: true } }), "", "camera back, popup about to close");
+same(last({ printerAlert: "paperLow", dnpDevices: [{ statusCode: 0, mediaRemaining: 9 }] }), "", "low paper is no error");
+same(last({ dnpDevices: [{ statusCode: 0, mediaRemaining: 0 }] }), "paper", "no paper");
 same(since(follow([0, null, 1000])), `1000 ${at(0)}+`, "status already there");
 same(since(follow([0, null, 0], [1, null, 1000], [2, null, 1000])), `1000 ${at(1)}`, "status kept");
 same(since(follow([0, null, 1000], [60, null, 1000])), `1000 ${at(60)}+`, "status after a power-off");

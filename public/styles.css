@@ -253,8 +253,8 @@ tr.offline .mark { color: var(--muted); }
 .slides figcaption { font-size: 12px; margin-top: 4px; }
 
 /* Historique tab: one strip per booth, filled while it is on. */
-:root { --on: #12804a; --alone: #c47f00; }
-@media (prefers-color-scheme: dark) { :root { --on: #15803d; --alone: #c98f10; } }
+:root { --on: #12804a; --alone: #c47f00; --error: #d92d20; }
+@media (prefers-color-scheme: dark) { :root { --on: #2ba562; --alone: #c98f10; --error: #cf2f25; } }
 .history-head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .periods { display: inline-flex; gap: 6px; }
 .periods button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -265,7 +265,7 @@ tr.offline .mark { color: var(--muted); }
 .swatch.strip-off { background: var(--border); }
 .history-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; margin-bottom: 10px; }
 .history-booth + .history-booth { border-top: 1px solid var(--border); }
-.history-row { display: grid; grid-template-columns: 150px 1fr 84px; gap: 12px; align-items: center; padding: 7px 0; }
+.history-row { display: grid; grid-template-columns: 150px 1fr 96px; gap: 12px; align-items: center; padding: 7px 0; }
 .history-row .num { white-space: nowrap; }
 .history-axis { padding: 2px 0; font-size: 11px; color: var(--muted); }
 .axis { position: relative; height: 16px; }
@@ -280,6 +280,11 @@ tr.offline .mark { color: var(--muted); }
 .strip-alone { background: var(--alone); min-width: 2px; }
 .strip > .strip-alone { top: 8px; }
 .strip > .strip-off { background: var(--border); }
+/* In error: along the bottom, told from the rest by its place as much as by its red. */
+.strip > .strip-error { top: 11px; background: var(--error); border-top: 2px solid var(--surface); min-width: 3px; }
+.swatch.strip-error { height: 8px; background: var(--error); }
+.history-errors { margin: -2px 0 6px; padding: 0 0 0 162px; list-style: none; font-size: 12px; color: var(--muted); }
+.history-row .num .hint { font-size: 11px; }
 .strip > .strip-tick { width: 1px; background: var(--surface); opacity: 0.6; pointer-events: none; }
 #tip { position: fixed; z-index: 10; pointer-events: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
 #tip[hidden] { display: none; }
@@ -290,5 +295,6 @@ tr.offline .mark { color: var(--muted); }
   .history-row { grid-template-columns: 1fr auto; gap: 2px 10px; }
   .history-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .history-axis > :nth-child(2) { grid-row: 1; }
+  .history-errors { padding-left: 0; }
   .history-axis > :first-child, .history-axis > .num { display: none; }
 }

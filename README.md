@@ -98,6 +98,9 @@ either "off" or "on without internet": LumaBooth starts with the PC, so if the o
 running after the silence was already running before it, the PC never stopped. (A booth
 whose LumaBooth was restarted during an internet outage therefore shows as off.)
 
+The errors met meanwhile are kept too (camera missing, printer codes >= 1000, no paper
+left): the red at the bottom of the strips, and the list under each day.
+
 The same record says since when the printer has been showing its current status
 ("Capot ouvert (1000) depuis 12 min"); "au moins" when it was already there the first
 time the booth reported.
