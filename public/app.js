@@ -977,6 +977,7 @@ function showLogin() {
   $("view-stats").hidden = true;
   $("view-history").hidden = true;
   $("history").replaceChildren();
+  $("resolution").replaceChildren();
   historyData = null;
   $("booths").replaceChildren();
   $("stats").replaceChildren();
@@ -1047,7 +1048,7 @@ async function refresh() {
     const open = new Set([...document.querySelectorAll("details.jobs[open]")].map((d) => d.dataset.key));
     $("booths").replaceChildren(...booths.map(boothRow));
     $("stats").replaceChildren(...statsRows(booths));
-    if (currentTab === "history" && historyData) loadHistory();
+    if ((currentTab === "history" || currentTab === "stats") && historyData) loadHistory();
     for (const d of document.querySelectorAll("details.jobs")) d.open = open.has(d.dataset.key);
   } catch (error) {
     showError(error.message);
@@ -1087,8 +1088,8 @@ function showTab(tab) {
   }
   try { history.replaceState(null, "", tab === "booths" ? location.pathname : `#${tab}`); } catch { /* ignore */ }
   if (tab === "config") loadConfig();
-  if (tab === "history") loadHistory();
-  else hideTip();
+  if (tab === "history" || tab === "stats") loadHistory();
+  if (tab !== "history") hideTip();
 }
 
 for (const button of document.querySelectorAll("#tabs button")) {
@@ -1657,12 +1658,88 @@ function renderHistory() {
     el("p", { class: "hint" }, `Suivi depuis le ${formatDate(since)}. Touche un photobooth pour le voir jour par jour.`));
 }
 
+// Stats tab: how long problems take to be solved.
+const RESOLUTION_DAYS = 30;
+// Errors this close are one problem: the paper runs out, the printer is
+// opened, the paper goes in the wrong way round, then it prints.
+const SAME_PROBLEM_SECONDS = 300;
+
+// A booth's problems: { from, to, error, state } (seconds), named after their
+// first error. state: "solved", "open" (going on now) or "off" (the booth was
+// switched off with it: nobody knows how long it would have taken).
+function historyProblems(record, online) {
+  const problems = [];
+  for (const [from, to, error] of asList(record.errors)) {
+    const last = problems.at(-1);
+    if (last && from - last.to <= SAME_PROBLEM_SECONDS) last.to = to;
+    else problems.push({ from, to, error });
+  }
+  const segments = asList(record.segments);
+  const isLast = (index) => index === segments.length - 1;
+  for (const [i, problem] of problems.entries()) {
+    const current = i === problems.length - 1 && record.error != null;
+    const at = segments.findIndex(([from, to], n) => from <= problem.to && problem.to <= to && segments[n + 1]?.[0] !== to);
+    const switchedOff = at >= 0 && segments[at][1] - problem.to <= 120 && !(isLast(at) && online);
+    problem.state = current && online ? "open" : current || switchedOff ? "off" : "solved";
+  }
+  return problems;
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length / 2;
+  return sorted.length % 2 ? sorted[Math.floor(middle)] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const PROBLEM_STATES = { solved: ["Réglé", "ok"], open: ["En cours", "bad"], off: ["Éteint sans régler", "warn"] };
+
+function renderResolution() {
+  if (!historyData) return;
+  const { now, since, histories, booths } = historyData;
+  const oldest = now / 1000 - RESOLUTION_DAYS * 86400;
+  const problems = booths
+    .filter((booth) => booth.type !== "Station mère")
+    .flatMap((booth) => historyProblems(histories[booth.boothId] || {}, booth.online).map((p) => ({ ...p, boothId: booth.boothId })))
+    .filter((p) => p.from >= oldest)
+    .sort((a, b) => b.from - a.from);
+
+  const time = (seconds) => minutes(seconds * 1000);
+  const groups = Object.entries(Object.groupBy(problems, (p) => errorLabel(p.error))).sort((a, b) => b[1].length - a[1].length);
+  const row = (name, list, props = {}) => {
+    const solved = list.filter((p) => p.state === "solved").map((p) => p.to - p.from);
+    const off = list.filter((p) => p.state === "off").length;
+    return el("tr", props,
+      el("td", {}, name),
+      el("td", { class: "num" }, list.length),
+      el("td", { class: "num" }, solved.length ? time(median(solved)) : "—"),
+      el("td", { class: "num" }, solved.length ? time(Math.max(...solved)) : "—"),
+      el("td", { class: "num" }, off || "—"));
+  };
+
+  $("resolution").replaceChildren(el("article", { class: "config-card" },
+    el("h2", {}, "Temps pour régler un souci"),
+    el("p", { class: "hint" }, `Sur ${RESOLUTION_DAYS} jours, bornes en service (LumaBooth ouvert). Le temps habituel est celui du milieu : la moitié des soucis sont réglés plus vite. Suivi depuis le ${formatDate(since)}.`),
+    problems.length === 0 ? el("p", { class: "hint" }, "Aucun souci pour l'instant.") : el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Souci"), ...["Fois", "Temps habituel", "Le plus long", "Éteint sans régler"].map((h) => el("th", { class: "num" }, h)))),
+      el("tbody", {}, ...groups.map(([name, list]) => row(name, list)), row("Total", problems, { class: "total" })))),
+    problems.length === 0 ? null : el("h2", {}, "Derniers soucis"),
+    problems.length === 0 ? null : el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Quand", "Photobooth", "Souci", "Durée", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...problems.slice(0, 15).map((p) => el("tr", {},
+        el("td", { class: "nowrap" }, `${formatDay(p.from * 1000)} ${formatHour(p.from * 1000)}`),
+        el("td", { class: "booth" }, p.boothId),
+        el("td", {}, errorLabel(p.error)),
+        el("td", { class: "nowrap" }, time((p.state === "open" ? now / 1000 : p.to) - p.from)),
+        el("td", {}, badge(...PROBLEM_STATES[p.state])))))))));
+}
+
 async function loadHistory() {
   try {
     const [data, boothsData] = await Promise.all([api("/api/history"), api("/api/booths")]);
     dnpCodes = boothsData.dnpCodes || dnpCodes;
     historyData = { now: Date.parse(data.serverTime), since: data.since, histories: data.booths || {}, booths: asList(boothsData.booths) };
     renderHistory();
+    renderResolution();
   } catch (error) {
     showError(error.message);
   }

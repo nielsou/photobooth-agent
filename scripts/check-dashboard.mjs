@@ -154,6 +154,7 @@ const history = {
   since: new Date((clock - 3 * 86400) * 1000).toISOString(),
   booths: { "ONLINE-FULL": {
     segments: [[clock - 90000, clock - 80000, 0], [clock - 80000, clock - 70000, 1], [clock - 7200, clock - 60, 0]],
+    error: null,
     errors: [[clock - 85000, clock - 84000, "camera"], [clock - 700, clock - 60, 1300]],
   } },
 };
@@ -179,7 +180,7 @@ const globals = {
 };
 
 const run = new Function(...Object.keys(globals),
-  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyOpen, boothRow, showTab };`);
+  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab };`);
 
 const app = run(...Object.values(globals));
 
@@ -217,9 +218,21 @@ for (const expected of ["ONLINE-FULL", "NO-STATUS", "Éteint", "en cours", "Appa
   if (!drawn.includes(expected)) throw new Error(`missing from the history: ${expected}`);
 }
 
+const solving = flatten(document.getElementById("resolution")).replace(/\s+/g, " ");
+for (const expected of ["Temps pour régler un souci", "Appareil photo non détecté", "Bourrage papier (1300)", "Total 2", "Réglé"]) {
+  if (!solving.includes(expected)) throw new Error(`missing from the resolution times: ${expected} in ${solving}`);
+}
+const problemsOf = (record, online) => app.historyProblems(record, online).map((p) => `${p.error} ${p.from}-${p.to} ${p.state}`).join(", ");
+const day = [[0, 9000, 0], [20000, 30000, 0]];
+
 const states = (...args) => app.historyIntervals(...args).map((i) => `${i.state} ${i.from}-${i.to}`).join(", ");
 const same = (got, expected, what) => { if (got !== expected) throw new Error(`${what}: ${got}, expected ${expected}`); };
 same(states([[2, 4, 0], [4, 5, 1], [5, 6, 0]], 0, 8000, 1000), "unknown 0-1000, off 1000-2000, on 2000-4000, alone 4000-5000, on 5000-6000, off 6000-8000", "intervals");
+same(problemsOf({ segments: day, errors: [[1000, 1600, 1100], [1600, 1900, 1000], [2100, 2200, 1400], [5000, 5060, 1300]], error: null }, true), "1100 1000-2200 solved, 1300 5000-5060 solved", "one problem, several errors");
+same(problemsOf({ segments: day, errors: [[8000, 9000, 1300], [29000, 30000, 1300]], error: 1300 }, true), "1300 8000-9000 off, 1300 29000-30000 open", "switched off, then going on");
+same(problemsOf({ segments: day, errors: [[29000, 30000, 1300]], error: 1300 }, false), "1300 29000-30000 off", "offline with a problem");
+same(problemsOf({ segments: [[0, 500, 0], [500, 900, 1], [900, 5000, 0]], errors: [[400, 500, 1300]], error: null }, true), "1300 400-500 solved", "solved during an outage");
+same(String([app.median([5, 1, 9]), app.median([4, 2])]), "5,3", "median");
 same(states([[1, 9, 0]], 3000, 7000, 0), "on 3000-7000", "intervals cut to the window");
 same(states([], 0, 5000, 9000), "unknown 0-5000", "intervals before the recording");
 
@@ -241,14 +254,15 @@ same(shown(follow([0, -20, 0], [60, 58, 0])), "-20-0 60-60", "off, then on");
 same(shown(follow([0, -20, 0, 3600000], [60, -20, 0, 3600000])), "-20-0 0-60* 60-60", "booth clock one hour ahead");
 const since = (record) => record.printer && `${record.printer.code} ${record.printer.since}${record.printer.atLeast ? "+" : ""}`;
 const failed = (record) => record.errors.map(([a, b, error]) => `${(a - s0) / 60}-${(b - s0) / 60} ${error}`).join(", ");
-same(failed(follow([0, null, 0], [1, null, 1000], [2, null, 1000], [3, null, 1400], [4, null, 0], [5, null, 0])), "1-3 1000, 3-4 1400", "errors one after the other");
-same(failed(follow([0, null, 1300], [60, null, 1300], [61, null, 0])), "0-0 1300, 60-61 1300", "error across a power-off");
+same(failed(follow([0, -20, 0], [1, -20, 1000], [2, -20, 1000], [3, -20, 1400], [4, -20, 0], [5, -20, 0])), "1-3 1000, 3-4 1400", "errors one after the other");
+same(failed(follow([0, -20, 1300], [60, 59, 1300], [61, 59, 0])), "0-0 1300, 60-61 1300", "error across a power-off");
 same(failed(follow([0, -20, 1300], [60, -20, 1300])), "0-60 1300", "error through an outage");
 same(failed(follow([0, -20, 1300], [1, -20, 1300], [60, -20, 0])), "0-1 1300", "error ended during an outage");
-const last = (extra) => nextHistory(null, { ...beat(0, null, 0), ...extra }, at(0)).errors.map(([, , error]) => error).join();
+const last = (extra) => nextHistory(null, { ...beat(0, -20, 0), ...extra }, at(0)).errors.map(([, , error]) => error).join();
 same(last({ printerAlert: "camera", camera: { ok: false } }), "camera", "camera missing");
 same(last({ printerAlert: "camera", camera: { ok: true } }), "", "camera back, popup about to close");
 same(last({ printerAlert: "paperLow", dnpDevices: [{ statusCode: 0, mediaRemaining: 9 }] }), "", "low paper is no error");
+same(failed(follow([0, null, 1300], [1, null, 1300])), "", "LumaBooth closed");
 same(last({ dnpDevices: [{ statusCode: 0, mediaRemaining: 0 }] }), "paper", "no paper");
 same(since(follow([0, null, 1000])), `1000 ${at(0)}+`, "status already there");
 same(since(follow([0, null, 0], [1, null, 1000], [2, null, 1000])), `1000 ${at(1)}`, "status kept");
