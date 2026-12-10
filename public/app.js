@@ -38,6 +38,11 @@ function badge(text, kind) {
   return el("span", { class: `badge ${kind}` }, text);
 }
 
+// A badge explained in its tooltip.
+function tipBadge(text, kind, title) {
+  return el("span", { class: `badge ${kind}`, title }, text);
+}
+
 function formatAge(seconds) {
   if (seconds == null) return "jamais";
   if (seconds < 60) return `il y a ${seconds} s`;
@@ -205,29 +210,38 @@ function printerReady(p) {
     && !problems.some(([label]) => label === "Impression");
 }
 
-function printersCell(boothId, printers) {
+// The printer's name carries its state: green when all is well, and then
+// nothing else is said. What does not prevent printing ("Veille",
+// "Impression") is in the tooltip; a problem has its own badge beside it.
+// `strip`: the secondary printer badge, on the line of the main printer.
+function printersCell(boothId, printers, strip, stripMain) {
   const list = asList(printers).filter((p) => !VIRTUAL_PRINTER.test(p.name || ""));
 
-  if (list.length === 0) return el("span", { class: "hint" }, "Aucune");
+  if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
 
-  return el("ul", { class: "printers" }, ...list.map((p) => {
+  const main = Math.max(0, list.findIndex((p) => p.name === stripMain));
+
+  return el("ul", { class: "printers" }, ...list.map((p, i) => {
     const problems = printerProblems(p);
     const connection = p.connection === "usb" ? "USB" : p.connection === "network" ? "Réseau" : null;
 
-    const ready = printerReady(p);
+    const trouble = problems.filter(([, s]) => s === "bad" || s === "warn");
+    const kind = trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
+      : p.connected === true ? "ok" : "muted";
+    const title = [p.name, ...problems.map(([label]) => label)].filter(Boolean).join(" · ");
 
-    // Two lines on phones (state + name / connection + queue), one on desktop.
+    // Two lines on phones (name + state / connection + queue), one on desktop.
     return el("li", {},
       el("div", { class: "printer-line" },
-        ...problems.map(([label, severity]) => badge(label, severity)),
-        ready ? badge("Prête", "ok") : null,
+        el("span", { class: `badge ${kind} printer-name`, title }, p.name || "?"),
+        ...trouble.map(([label, severity]) => badge(label, severity)),
         p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
-        el("span", { class: "printer-name", title: p.name || "" }, p.name || "?"),
       ),
       el("div", { class: "printer-line" },
         connection ? el("span", { class: "hint" }, connection) : null,
         p.connected === false ? null : mediaView(p.dnp),
         p.connected === false ? null : queueView(p, `${boothId}|${p.name}`),
+        ...(i === main ? strip : []),
       ),
     );
   }));
@@ -498,8 +512,8 @@ function stripProblemText(problem) {
   return problem;
 }
 
-function stripPrinterCheck(strip) {
-  if (!strip) return null;
+function stripPrinterBadges(strip) {
+  if (!strip) return [];
   const problems = asList(strip.problems).map(stripProblemText);
   const errors = asList(strip.errors);
   const differences = asList(strip.differences);
@@ -524,12 +538,12 @@ function stripPrinterCheck(strip) {
   ].join("\n");
 
   if (strip.mainCut === "CUT_2INCH") {
-    return check(false, "Principale en coupe 2 pouces", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`);
+    return [tipBadge("Principale en coupe 2 pouces", "bad", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`)];
   }
-  if (!strip.ok) return check(false, "Secondaire KO", explained);
-  const badges = [];
+  if (!strip.ok) return [tipBadge("Secondaire KO", "bad", explained)];
+  const badges = [tipBadge("Secondaire", "ok", explained)];
   if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
-  return check(true, "Secondaire OK", explained, ...badges);
+  return badges;
 }
 
 // The booth type's printer plugged in but without a print queue (agent
@@ -902,9 +916,8 @@ function boothRow(booth) {
     el("td", {}, cameraCell(s.camera)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers),
-      el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers)),
-      s.stripPrinter ? el("ul", { class: "checks" }, stripPrinterCheck(s.stripPrinter)) : null),
+      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main),
+      el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s)),
     el("td", {}, forget),
   );

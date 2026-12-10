@@ -180,7 +180,7 @@ const rows = flatten(document.getElementById("booths"));
 for (const expected of ["Pilote Other : erreur", "1 pack de stickers : 1 sticker(s) introuvable(s)", "3 réglages forcés sur 41/42 events"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage"]) {
+for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 

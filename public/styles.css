@@ -54,7 +54,7 @@ h1 { margin: 0; font-size: 18px; }
 
 .meta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; color: var(--muted); }
 
-main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+main { padding: 16px; max-width: 1440px; margin: 0 auto; }
 
 button {
   font: inherit;
@@ -133,12 +133,25 @@ tbody tr:last-child td { border-bottom: 0; }
 tbody tr.offline td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 
 td.booth { font-weight: 600; white-space: nowrap; }
+/* A pending rename is a sentence: on one line it alone set the column's width. */
+td.booth .hint { font-weight: 400; font-size: 12px; white-space: normal; }
+
+/* Column widths: the printers and programs get the room, the rest what it needs. */
+@media (min-width: 1000px) {
+  .col-booth { width: 12%; }
+  .col-type { width: 9%; }
+  .col-state { width: 13%; }
+  .col-flash { width: 11%; }
+  .col-camera { width: 11%; }
+  .col-printers { width: 25%; }
+}
 td.nowrap { white-space: nowrap; }
 
 .printers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .printers li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .printer-line { display: contents; }
-.printer-name { min-width: 0; }
+.printer-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.printers-cell .checks:empty { display: none; }
 
 .badge {
   display: inline-block;
@@ -170,7 +183,7 @@ button.small { font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .mark.bad { color: var(--bad); }
 .mark.unknown { color: var(--muted); }
 
-/* Phones: each printer on two lines (state + name / connection + queue). */
+/* Phones: each printer on two lines (name + state / connection + queue). */
 @media (max-width: 700px) {
   td.printers-cell { min-width: 260px; }
   .printers { gap: 8px; }
