@@ -486,16 +486,21 @@ A booth is off most of the time, so Google's own scheduled update rarely gets it
 and Chrome drifts versions behind until its remote desktop host stops connecting —
 CINEBOOTH-26 lost Chrome Remote Desktop this way on 2026-11-09, and a manual Chrome
 update fixed it. At each power-on (agent >= 1.46.0, `Update-Chrome`, kiosk booths only)
-the agent wakes Google's own updater: `GoogleUpdater` (`--wake --system`, as Google's
-own scheduled task does; until 1.63.0 `--system` was missing, and the updater did
-nothing while reporting success) when present,
-otherwise the historical `GoogleUpdate.exe` (`/ua`) whose path is in the registry.
-Nothing is downloaded by the agent and nothing restarts; Chrome applies the new version
-by itself. A Google Update policy explicitly set to 0 (`UpdateDefault`, or Chrome's own
+the agent asks Google's own updater for the update, as Chrome's "About" page does (agent
+>= 1.64.0, COM object `GoogleUpdate.Update3WebMachine`): check, then install, followed at
+each heartbeat (`Step-ChromeUpdate`) without ever waiting for it. Merely waking the updater
+is not enough: on its own it checks every 4.5 hours at most and waits for its turn in
+Google's gradual rollouts. Waking it (`updater.exe --wake --system`, as Google's scheduled
+task does) is the fallback; until 1.63.0 `--system` was missing, and it did nothing while
+reporting success. Nothing is downloaded by the agent and nothing restarts; a Chrome that
+was open runs the new version the next time it is opened.
+A Google Update policy explicitly set to 0 (`UpdateDefault`, or Chrome's own
 app id) blocks every update, so the agent puts it back to 1 — forcing updates means
 lifting that. Reported in `chromeUpdate` (version, previous version when it changed,
 which updater, policies lifted), the version read again at each heartbeat (agent >=
-1.63.0: the update ends well after it was started). The "Programmes" column shows it
+1.63.0: the update ends well after it was started), and since 1.64.0 `latest` (what
+Google offered this booth) and `state` (checking, installing, installed, current, woken,
+failed). The "Programmes" column shows it
 on the same line as Notepad++, in orange when the booth is older than every version
 Google currently serves (`lib/chrome.js`: a version is rolled out little by little,
 so two booths a few builds apart can both be up to date).

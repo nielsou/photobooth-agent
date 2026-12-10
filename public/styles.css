@@ -212,6 +212,10 @@ button.small { font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 12px; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 
+.stats { max-width: 420px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr.total td { font-weight: 600; border-top: 2px solid var(--border); }
+
 #config { display: grid; gap: 14px; }
 .config-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: grid; gap: 10px; }
 .config-card h2 { margin: 0; font-size: 16px; }

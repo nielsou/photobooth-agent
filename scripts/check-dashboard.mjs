@@ -120,7 +120,7 @@ const booths = {
         ],
       },
     },
-    { boothId: "OFFLINE-OLD", type: null, online: false, ageSeconds: 9000, receivedAt: now,
+    { boothId: "OFFLINE-OLD", type: "Signature", online: false, ageSeconds: 9000, receivedAt: now,
       status: { agentVersion: "1.2.0", software: [], internet: false, spooler: "Stopped", printers: [],
         autoLogon: { enabled: false, domainOk: true, unattended: { unattended: true, delaySeconds: 42, source: "boot", checkedAt: now } } } },
     { boothId: "NO-STATUS", online: false, ageSeconds: null, receivedAt: null, status: null },
@@ -179,12 +179,15 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file"]) {
+for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "Vidéo, Polices & Stickers : pas d'info"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
+
+const stats = flatten(document.getElementById("stats")).replace(/\s+/g, " ");
+if (!stats.includes("Signature 2 1") || !stats.includes("Total 3 1")) throw new Error(`stats: ${stats}`);
 
 await app.loadConfig();
 if (document.getElementById("error").textContent) throw new Error("config: " + document.getElementById("error").textContent);

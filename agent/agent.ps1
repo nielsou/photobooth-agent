@@ -3528,15 +3528,26 @@ function Send-Inventory {
 # updated by hand (2026-11-09). A booth is off most of the time, so Google's
 # own scheduled update rarely gets its turn, and Chrome drifts versions behind
 # until its remote desktop host no longer talks to Google's servers. At each
-# power-on the agent wakes Google's updater and lets it do the work: nothing is
-# downloaded here, no restart, and Chrome applies the new version by itself.
+# power-on the agent asks Google's updater for the update and lets it do the
+# work: nothing is downloaded here, no restart. Asked for, like Chrome's own
+# "About" page does, and not just woken: on its own the updater checks at most
+# every 4.5 hours and waits for its turn in Google's gradual rollouts (on
+# 2026-12-10 it kept 158 while the same PC, asked, was offered 159).
 # Kiosk booths only (the mother station keeps its own pace).
 $ChromeUpdate = $null
 $GoogleUpdatePolicy = "HKLM:\SOFTWARE\Policies\Google\Update"
 # Chrome's own app id for the per-app update policy.
 $ChromeUpdatePolicy = "Update{8A69D345-D564-463C-AFF1-A69D9E530F96}"
 
+$ChromeAppId = "{8A69D345-D564-463C-AFF1-A69D9E530F96}"
+# The update under way: the updater's COM object, and when it was asked.
+$ChromeJob = $null
+
+# The version installed. chrome.exe itself can be older: updated while open,
+# Chrome only swaps it the next time it is opened.
 function Get-ChromeVersion {
+    $Installed = (Get-ItemProperty -Path "HKLM:\SOFTWARE\WOW6432Node\Google\Update\Clients\$ChromeAppId" -Name "pv" -ErrorAction SilentlyContinue).pv
+    if ($Installed) { return "$Installed" }
     foreach ($Key in @("HKLM:\SOFTWARE\WOW6432Node\Google\Chrome\BLBeacon", "HKLM:\SOFTWARE\Google\Chrome\BLBeacon")) {
         $Version = (Get-ItemProperty -Path $Key -Name "version" -ErrorAction SilentlyContinue).version
         if ($Version) { return "$Version" }
@@ -3565,9 +3576,9 @@ function Get-ChromeUpdater {
     return $null
 }
 
-# The update goes on in the background long after Update-Chrome returned: the
-# version is read again for each heartbeat (before 1.63.0 the dashboard showed
-# the one from power-on until the next power-on).
+# The update goes on long after Update-Chrome returned: the version is read
+# again for each heartbeat (before 1.63.0 the dashboard showed the one from
+# power-on until the next power-on).
 function Get-ChromeStatus {
     if ($ChromeUpdate) {
         $Now = Get-ChromeVersion
@@ -3596,30 +3607,74 @@ function Update-Chrome {
         }
     }
 
-    $Updater = Get-ChromeUpdater
-    $Failure = $null
-    if ($Updater) {
-        try {
-            $Process = Start-Process -FilePath $Updater.path -ArgumentList $Updater.args -WindowStyle Hidden -PassThru -ErrorAction Stop
-            # It hands the download to its background service: do not hold the
-            # agent here, the new version applies on its own.
-            if (-not $Process.WaitForExit(120000)) { Write-Log "Chrome update: $($Updater.name) still running, left to finish" }
-        }
-        catch { $Failure = "$($_.Exception.Message)" }
-    }
-    else { $Failure = "no Google updater found" }
-
-    $After = Get-ChromeVersion
-    if ($After -ne $Before) { Write-Log "Chrome updated: $Before -> $After" }
-
     $script:ChromeUpdate = [PSCustomObject]@{
         at          = (Get-Date).ToUniversalTime().ToString("o")
-        version     = $After
-        previous    = $(if ($After -ne $Before) { $Before } else { $null })
-        updater     = $(if ($Updater) { $Updater.name } else { $null })
+        version     = $Before
+        previous    = $null
+        latest      = $null
+        state       = "checking"
+        updater     = "Google"
         policyFixed = $PolicyFixed
-        error       = $Failure
+        error       = $null
     }
+
+    try {
+        $Bundle = (New-Object -ComObject "GoogleUpdate.Update3WebMachine" -ErrorAction Stop).createAppBundleWeb()
+        $Bundle.initialize()
+        $Bundle.createInstalledApp($ChromeAppId)
+        $Bundle.checkForUpdate()
+        $script:ChromeJob = [PSCustomObject]@{ bundle = $Bundle; since = Get-Date; installing = $false }
+        return
+    }
+    catch { Write-Log "Chrome update: Google's updater cannot be asked ($($_.Exception.Message)), woken instead" }
+
+    # Second best: the updater woken, free to find nothing to do yet.
+    $script:ChromeUpdate.state = "woken"
+    $Updater = Get-ChromeUpdater
+    if ($Updater) {
+        $script:ChromeUpdate.updater = $Updater.name
+        try { Start-Process -FilePath $Updater.path -ArgumentList $Updater.args -WindowStyle Hidden -ErrorAction Stop }
+        catch { $script:ChromeUpdate.error = "$($_.Exception.Message)" }
+    }
+    else { $script:ChromeUpdate.error = "no Google updater found" }
+}
+
+# Called at each heartbeat: the update goes on in Google's own service, the
+# agent only looks at where it is and never waits for it.
+function Step-ChromeUpdate {
+    if (-not $ChromeJob) { return }
+
+    try {
+        $State = $ChromeJob.bundle.appWeb(0).currentState
+        $Code = [int]$State.stateValue
+
+        # 4: update available.
+        if ($Code -eq 4 -and -not $ChromeJob.installing) {
+            $ChromeUpdate.latest = "$($State.availableVersion)"
+            Write-Log "Chrome update: $($ChromeUpdate.version) -> $($ChromeUpdate.latest), installing"
+            $ChromeJob.installing = $true
+            $ChromeUpdate.state = "installing"
+            $ChromeJob.bundle.install()
+            return
+        }
+
+        # 14: installed. 16: nothing newer. 17: error.
+        if ($Code -eq 14) { $ChromeUpdate.state = "installed" }
+        elseif ($Code -eq 16) { $ChromeUpdate.state = "current" }
+        elseif ($Code -eq 17) { throw ("Google's updater error 0x{0:X8} {1}" -f [int]$State.errorCode, $State.completionMessage) }
+        elseif (((Get-Date) - $ChromeJob.since).TotalMinutes -gt 60) { throw "not finished after 60 min (state $Code)" }
+        else { return }
+
+        Write-Log "Chrome update: $($ChromeUpdate.state) ($(Get-ChromeVersion))"
+    }
+    catch {
+        $ChromeUpdate.state = "failed"
+        $ChromeUpdate.error = "$($_.Exception.Message)"
+        Write-Log "Chrome update error: $($_.Exception.Message)"
+    }
+
+    $script:ChromeJob = $null
+    Save-SetupStatus
 }
 
 # --------------------------------------------------
@@ -4051,6 +4106,8 @@ function Save-SetupStatus {
             kiosk            = $script:KioskStatus
             installs         = $script:InstallStatus
             cleanup          = $script:CleanupStatus
+            stickerPacks     = $script:StickerPacksStatus
+            chromeUpdate     = $script:ChromeUpdate
         } | ConvertTo-Json -Depth 6 | Set-Content -Path $SetupStatusFile -Encoding UTF8
     }
     catch { Write-Log "Setup status save error: $($_.Exception.Message)" }
@@ -4066,6 +4123,8 @@ function Restore-SetupStatus {
         if ($Saved.kiosk) { $script:KioskStatus = $Saved.kiosk }
         if ($Saved.installs) { $script:InstallStatus = @($Saved.installs | ForEach-Object { $_ }) }
         if ($Saved.cleanup) { $script:CleanupStatus = $Saved.cleanup }
+        if ($Saved.stickerPacks) { $script:StickerPacksStatus = $Saved.stickerPacks }
+        if ($Saved.chromeUpdate) { $script:ChromeUpdate = $Saved.chromeUpdate }
     }
     catch { Write-Log "Setup status restore error: $($_.Exception.Message)" }
 }
@@ -4381,6 +4440,9 @@ while ($true) {
         catch { Write-Log "Stickers error: $($_.Exception.Message)" }
     }
 
+    try { Step-ChromeUpdate }
+    catch { Write-Log "Chrome update error: $($_.Exception.Message)" }
+
     # Printer plugged in before its driver was installed: queue repaired (see
     # Repair-PrinterQueues), at most every 15 minutes.
     if ($SetupDone.drivers -and $Status -and (Get-Date) -ge $NextPrinterRepair) {
@@ -4423,6 +4485,14 @@ while ($true) {
         $NextConfigCheck = (Get-Date).AddMinutes(1)
         try { Update-BoothConfig; Update-ComputerName }
         catch { Write-Log "Booth config check error: $($_.Exception.Message)" }
+
+        # A brightness or Smart Flash change is written right away: left to the
+        # check above, it waited for the next heartbeat, which first reported
+        # the script as wrong ("Erreur de script" for a minute, 2026-12-10).
+        if ($SetupDone.lights -and $Status) {
+            try { Install-LightsScript -Arduino $Status.arduino }
+            catch { Write-Log "Lights script error: $($_.Exception.Message)" }
+        }
     }
 
     if ((Get-Date) -ge $NextUpdateCheck) {

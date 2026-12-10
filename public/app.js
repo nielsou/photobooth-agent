@@ -416,16 +416,20 @@ function check(ok, text, title, ...extra) {
 
 // Several checks on one line: the ones that are fine share it, named one after
 // the other; each of the others keeps a line of its own, saying what is wrong.
-// A part is { ok, name, text, title, badge }: `badge` turns the line orange.
+// A part is { ok, name, text, title, badge }: `badge` turns the line orange. A
+// part given as a plain name is one the booth has not reported (agent just
+// started, or too old): said so, or a green line would hide it.
 function groupChecks(...parts) {
-  const all = parts.filter(Boolean);
+  const all = parts.filter((p) => p && typeof p !== "string");
+  const silent = parts.filter((p) => typeof p === "string");
   const good = all.filter((p) => p.ok === true);
   const names = good.map((p) => p.name);
-  const label = names.length > 1 ? `${names.slice(0, -1).join(", ")} & ${names.at(-1)}` : names[0];
+  const join = (list) => list.length > 1 ? `${list.slice(0, -1).join(", ")} & ${list.at(-1)}` : list[0];
   const badges = good.map((p) => p.badge).filter(Boolean);
   return [
-    ...(good.length ? [check(badges.length ? "warn" : true, label, good.map((p) => p.title).filter(Boolean).join("\n\n"), ...badges)] : []),
+    ...(good.length ? [check(badges.length ? "warn" : true, join(names), good.map((p) => p.title).filter(Boolean).join("\n\n"), ...badges)] : []),
     ...all.filter((p) => p.ok !== true).map((p) => check(p.ok, p.text, p.title)),
+    ...(silent.length ? [check(null, `${join(silent)} : pas d'info`, "La borne ne l'a pas encore dit : son agent vient de démarrer, ou sa version est trop ancienne")] : []),
   ];
 }
 
@@ -674,11 +678,13 @@ function chromeCheck(chrome) {
   if (!chrome) return null;
   const when = `Vérifié le ${formatDate(chrome.at)}`;
   if (chrome.error) return { ok: false, text: `Chrome ${chrome.version || "?"} : mise à jour impossible`, title: `${chrome.error}\n${when}` };
-  const late = Boolean(chromeHead && chrome.version && versionBefore(chrome.version, chromeHead));
+  // `latest` (agent >= 1.64.0): what Google answered this very booth.
+  const target = [chrome.latest, chromeHead].filter(Boolean).find((v) => chrome.version && versionBefore(chrome.version, v));
+  const late = Boolean(target);
   const title = [
     `Chrome ${chrome.version || "?"}${chrome.previous ? ` (depuis ${chrome.previous})` : ""}`,
-    late ? `En retard : Google en est à ${chromeHead}` : null,
-    `Mise à jour lancée à chaque démarrage par ${chrome.updater || "l'updater Google"}`,
+    late ? `En retard : Google en est à ${target}${chrome.state === "installing" ? ", mise à jour en cours" : ""}` : null,
+    `Mise à jour demandée à chaque démarrage à ${chrome.updater || "l'updater Google"}`,
     asList(chrome.policyFixed).length ? "Mises à jour Chrome réactivées (elles étaient bloquées par une stratégie)" : null,
     when,
   ].filter(Boolean).join("\n");
@@ -785,15 +791,18 @@ function stickerPacksCheck(packs) {
   return { ok: true, name: "Stickers", title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
 }
 
-function programsCell(s) {
+function programsCell(s, type) {
+  // Only what this booth is expected to report.
+  const known = Boolean(type && s.agentVersion);
+  const kiosk = known && type !== "Station mère";
   const items = [
     ...softwareChecks(s.software),
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
     ...groupChecks(
-      videoCheck(s.startScreenVideo, s.software),
-      fontsCheck(s.fonts, s.templateFonts),
-      stickerPacksCheck(s.stickerPacks)),
-    ...groupChecks(...installChecks(s.installs), chromeCheck(s.chromeUpdate)),
+      videoCheck(s.startScreenVideo, s.software) || (known && "Vidéo"),
+      fontsCheck(s.fonts, s.templateFonts) || (known && "Polices"),
+      stickerPacksCheck(s.stickerPacks) || (known && "Stickers")),
+    ...groupChecks(...installChecks(s.installs), chromeCheck(s.chromeUpdate) || (kiosk && "Chrome")),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),
     autoLogonCheck(s.autoLogon),
@@ -924,9 +933,24 @@ function boothRow(booth) {
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
       printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
-    el("td", {}, programsCell(s)),
+    el("td", {}, programsCell(s, booth.type)),
     el("td", {}, forget),
   );
+}
+
+// Stats tab: how many machines of each type.
+function statsRows(booths) {
+  const groups = [...boothTypes, null]
+    .map((type) => [type, booths.filter((b) => (boothTypes.includes(b.type) ? b.type : null) === type)])
+    .filter(([type, list]) => type || list.length);
+  const row = (name, list, props = {}) => el("tr", props,
+    el("td", { class: "booth" }, name),
+    el("td", { class: "num" }, list.length),
+    el("td", { class: "num" }, list.filter((b) => b.online).length));
+  return [
+    ...groups.map(([type, list]) => row(type || "Sans type", list, { title: list.map((b) => b.boothId).join(", ") })),
+    row("Total", booths, { class: "total" }),
+  ];
 }
 
 function showError(message) {
@@ -940,7 +964,9 @@ function showLogin() {
   $("logout").hidden = true;
   $("tabs").hidden = true;
   $("view-config").hidden = true;
+  $("view-stats").hidden = true;
   $("booths").replaceChildren();
+  $("stats").replaceChildren();
   $("fleet").hidden = true;
   $("empty").hidden = true;
   $("summary").textContent = "";
@@ -1006,6 +1032,7 @@ async function refresh() {
     // Keep expanded print queues open across refreshes.
     const open = new Set([...document.querySelectorAll("details.jobs[open]")].map((d) => d.dataset.key));
     $("booths").replaceChildren(...booths.map(boothRow));
+    $("stats").replaceChildren(...statsRows(booths));
     for (const d of document.querySelectorAll("details.jobs")) d.open = open.has(d.dataset.key);
   } catch (error) {
     showError(error.message);
@@ -1033,17 +1060,17 @@ $("login").addEventListener("submit", (event) => {
 });
 
 // Tabs: booths table / read-only popup configuration.
-let currentTab = location.hash === "#config" ? "config" : "booths";
+const TABS = ["booths", "stats", "config"];
+let currentTab = TABS.find((tab) => location.hash === `#${tab}`) || "booths";
 let configLoaded = false;
 
 function showTab(tab) {
   currentTab = tab;
-  $("view-booths").hidden = tab !== "booths";
-  $("view-config").hidden = tab !== "config";
+  for (const name of TABS) $(`view-${name}`).hidden = name !== tab;
   for (const button of document.querySelectorAll("#tabs button")) {
     button.classList.toggle("active", button.dataset.tab === tab);
   }
-  try { history.replaceState(null, "", tab === "config" ? "#config" : location.pathname); } catch { /* ignore */ }
+  try { history.replaceState(null, "", tab === "booths" ? location.pathname : `#${tab}`); } catch { /* ignore */ }
   if (tab === "config") loadConfig();
 }
 
