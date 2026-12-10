@@ -229,14 +229,13 @@ function printersCell(boothId, printers, strip, stripMain) {
 
   return el("ul", { class: "printers" }, ...list.map((p, i) => {
     const problems = printerProblems(p);
-    const connection = p.connection === "usb" ? "USB" : p.connection === "network" ? "Réseau" : null;
 
     const trouble = problems.filter(([, s]) => s === "bad" || s === "warn");
     const kind = trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
       : p.connected === true ? "ok" : "muted";
     const title = [p.name, ...problems.map(([label]) => label)].filter(Boolean).join(" · ");
 
-    // Two lines on phones (name + state / connection + queue), one on desktop.
+    // Two lines on phones (name + state / prints left + queue), one on desktop.
     return el("li", {},
       el("div", { class: "printer-line" },
         el("span", { class: `badge ${kind} printer-name`, title }, p.name || "?"),
@@ -244,7 +243,6 @@ function printersCell(boothId, printers, strip, stripMain) {
         p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
       ),
       el("div", { class: "printer-line" },
-        connection ? el("span", { class: "hint" }, connection) : null,
         p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`),
         ...(i === main ? strip : []),
       ),

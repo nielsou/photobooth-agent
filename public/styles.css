@@ -184,7 +184,7 @@ button.small { font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .mark.warn { color: var(--warn); }
 .mark.unknown { color: var(--muted); }
 
-/* Phones: each printer on two lines (name + state / connection + queue). */
+/* Phones: each printer on two lines (name + state / prints left + queue). */
 @media (max-width: 700px) {
   td.printers-cell { min-width: 260px; }
   .printers { gap: 8px; }
