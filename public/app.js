@@ -143,28 +143,37 @@ function isPrinterInTrouble(p) {
     || (Number(p.oldestJobSeconds) || 0) > STUCK_JOB_SECONDS;
 }
 
-function queueView(p, key) {
+// Prints left and print queue, in one badge: the worst of the two gives the color.
+function supplyView(p, key) {
+  const media = mediaState(p.dnp);
+  const queue = queueState(p);
+  const kind = ["bad", "warn", "ok", "muted"].find((k) => k === media?.kind || k === queue.kind);
+  const label = media ? `${media.label} - ${queue.label}` : queue.label[0].toUpperCase() + queue.label.slice(1);
+  const pill = tipBadge(label, kind, media?.title || "");
+
+  if (queue.jobs.length === 0) return pill;
+
+  const details = el("details", { class: "jobs" },
+    el("summary", {}, pill),
+    el("ul", {}, ...queue.jobs),
+  );
+  details.dataset.key = key;
+  return details;
+}
+
+function queueState(p) {
   const count = Number(p.queueJobs) || 0;
-  if (count === 0) return badge("File vide", "muted");
+  if (count === 0) return { label: "file vide", kind: "muted", jobs: [] };
 
   const oldest = Number(p.oldestJobSeconds) || 0;
   const stuck = oldest > STUCK_JOB_SECONDS;
-  const label = `${count} en file` + (stuck ? ` · bloquée ${formatDuration(oldest)}` : "");
-
   const jobs = asList(p.jobs).map((job) => {
     const flag = String(job.status || "").split(",")[0].trim();
     const pages = job.totalPages ? ` · ${job.pagesPrinted || 0}/${job.totalPages} p.` : "";
     return el("li", {}, `${job.document || "Sans nom"} — ${JOB_STATUS[flag] || flag || "?"}${pages}`);
   });
 
-  if (jobs.length === 0) return badge(label, stuck ? "bad" : "warn");
-
-  const details = el("details", { class: "jobs" },
-    el("summary", {}, badge(label, stuck ? "bad" : "warn")),
-    el("ul", {}, ...jobs),
-  );
-  details.dataset.key = key;
-  return details;
+  return { label: `${count} en file` + (stuck ? ` · bloquée ${formatDuration(oldest)}` : ""), kind: stuck ? "bad" : "warn", jobs };
 }
 
 // DNP "STATUS" code names, sent by the server (lib/printer-alerts.js).
@@ -185,22 +194,19 @@ function dnpStatus(code) {
 // Prints left on a DNP printer's media (agent >= 1.6.0, DNP over USB only).
 const LOW_MEDIA = 50;
 
-function mediaView(dnp) {
+function mediaState(dnp) {
   if (!dnp) return null;
 
   const left = dnp.mediaRemaining;
-  const details = [dnp.media && `Média ${dnp.media}`, ...asList(dnp.errors)].filter(Boolean).join(" · ");
+  const title = [dnp.media && `Média ${dnp.media}`, ...asList(dnp.errors)].filter(Boolean).join(" · ");
 
   if (left === null || left === undefined) {
     // The printer is plugged in but did not answer the agent's query.
-    if (asList(dnp.errors).length > 0) {
-      return el("span", { class: "badge bad", title: details }, "Ne répond pas");
-    }
-    return el("span", { class: "badge muted", title: details || "Compteur DNP indisponible" }, "Tirages ?");
+    if (asList(dnp.errors).length > 0) return { label: "Ne répond pas", kind: "bad", title };
+    return { label: "Tirages ?", kind: "muted", title: title || "Compteur DNP indisponible" };
   }
 
-  const kind = left === 0 ? "bad" : left < LOW_MEDIA ? "warn" : "ok";
-  return el("span", { class: `badge ${kind}`, title: details }, `${left} tirage${left > 1 ? "s" : ""}`);
+  return { label: `${left} tirage${left > 1 ? "s" : ""}`, kind: left === 0 ? "bad" : left < LOW_MEDIA ? "warn" : "ok", title };
 }
 
 // Older agents (< 1.4.0) don't report connection/queue details.
@@ -239,8 +245,7 @@ function printersCell(boothId, printers, strip, stripMain) {
       ),
       el("div", { class: "printer-line" },
         connection ? el("span", { class: "hint" }, connection) : null,
-        p.connected === false ? null : mediaView(p.dnp),
-        p.connected === false ? null : queueView(p, `${boothId}|${p.name}`),
+        p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`),
         ...(i === main ? strip : []),
       ),
     );
@@ -400,12 +405,28 @@ function lightsNote(lights, boards) {
 // a green check when it is fine, a red cross when it is not.
 function check(ok, text, title, ...extra) {
   // Mark and text never split over two lines; only the badge may wrap.
+  const [kind, mark] = ok === "warn" ? ["warn", "!"] : ok == null ? ["unknown", "?"] : ok ? ["ok", "✓"] : ["bad", "✗"];
   return el("li", { class: "check", title: title || "" },
     el("span", { class: "check-label" },
-      el("span", { class: `mark ${ok == null ? "unknown" : ok ? "ok" : "bad"}` }, ok == null ? "?" : ok ? "✓" : "✗"),
+      el("span", { class: `mark ${kind}` }, mark),
       " ",
       text),
     ...extra);
+}
+
+// Several checks on one line: the ones that are fine share it, named one after
+// the other; each of the others keeps a line of its own, saying what is wrong.
+// A part is { ok, name, text, title, badge }: `badge` turns the line orange.
+function groupChecks(...parts) {
+  const all = parts.filter(Boolean);
+  const good = all.filter((p) => p.ok === true);
+  const names = good.map((p) => p.name);
+  const label = names.length > 1 ? `${names.slice(0, -1).join(", ")} & ${names.at(-1)}` : names[0];
+  const badges = good.map((p) => p.badge).filter(Boolean);
+  return [
+    ...(good.length ? [check(badges.length ? "warn" : true, label, good.map((p) => p.title).filter(Boolean).join("\n\n"), ...badges)] : []),
+    ...all.filter((p) => p.ok !== true).map((p) => check(p.ok, p.text, p.title)),
+  ];
 }
 
 // dslrBooth / LumaBooth window right now (agent >= 1.20.0): fullscreen is
@@ -488,8 +509,8 @@ function fontsCheck(fonts, templateFonts) {
   if (fonts) lines.push(`Dossier Drive vérifié le ${formatDate(fonts.checkedAt)}`);
 
   return problems.length
-    ? check(false, `Polices : ${problems.join(" ; ")}`, lines.join("\n"))
-    : check(true, "Polices", lines.join("\n"));
+    ? { ok: false, text: `Polices : ${problems.join(" ; ")}`, title: lines.join("\n") }
+    : { ok: true, name: "Polices", title: lines.join("\n") };
 }
 
 // Strip printing on DS620 booths (agent >= 1.58.0): the booth software's
@@ -609,7 +630,7 @@ function driverChecks(drivers, printers) {
 function videoCheck(video, software) {
   if (!video) return null;
   const targets = asList(video.targets);
-  if (targets.length === 0) return check(false, "Vidéo d'accueil : LumaBooth introuvable");
+  if (targets.length === 0) return { ok: false, text: "Vidéo d'accueil : LumaBooth introuvable" };
   const title = [
     ...targets.map((t) => `${t.ok ? "OK" : "ERREUR"} ${t.path}${t.error ? " : " + t.error : ""}`),
     // 1.50.0: where LumaBooth keeps its voice packs, and which ones are there.
@@ -623,30 +644,45 @@ function videoCheck(video, software) {
   // LumaBooth, and the dashboard still showed it green.
   const apps = asList(software).map((x) => x.app);
   if (video.app && apps.length && !apps.includes(video.app)) {
-    return check(false, `Vidéo d'accueil installée pour ${video.app}, la borne utilise ${apps.join(" et ")}`, title);
+    return { ok: false, text: `Vidéo d'accueil installée pour ${video.app}, la borne utilise ${apps.join(" et ")}`, title };
   }
   return targets.every((t) => t.ok)
-    ? check(true, `Vidéo d'accueil (${video.app})`, title)
-    : check(false, `Vidéo d'accueil (${video.app}) : erreur`, title);
+    ? { ok: true, name: "Vidéo", title: `Vidéo d'accueil (${video.app})\n${title}` }
+    : { ok: false, text: `Vidéo d'accueil (${video.app}) : erreur`, title };
 }
 
 // Programs the agent installs on booths when missing (agent >= 1.24.0).
 function installChecks(installs) {
   return asList(installs).map((p) => p.installed
-    ? check(true, p.name)
-    : check(false, `${p.name} : installation en erreur`, p.error || ""));
+    ? { ok: true, name: p.name }
+    : { ok: false, text: `${p.name} : installation en erreur`, title: p.error || "" });
 }
 
 // Chrome kept up to date at each power-on (agent >= 1.46.0): a booth is off
 // most of the time, so Google's own scheduled update rarely gets its turn and
 // Chrome Remote Desktop ends up refusing to connect (CINEBOOTH-26, 09/11/2026).
+// Orange when Google now serves a newer version to everyone.
+let chromeHead = null;
+
+function versionBefore(a, b) {
+  const [x, y] = [a, b].map((v) => String(v).split(".").map(Number));
+  const i = x.findIndex((n, at) => n !== y[at]);
+  return i >= 0 && x[i] < y[i];
+}
+
 function chromeCheck(chrome) {
   if (!chrome) return null;
   const when = `Vérifié le ${formatDate(chrome.at)}`;
-  if (chrome.error) return check(false, `Chrome ${chrome.version || "?"} : mise à jour impossible`, `${chrome.error}\n${when}`);
-  const fixed = asList(chrome.policyFixed).length ? "\nMises à jour Chrome réactivées (elles étaient bloquées par une stratégie)" : "";
-  const from = chrome.previous ? ` (depuis ${chrome.previous})` : "";
-  return check(true, `Chrome ${chrome.version || "?"}${from}`, `Mis à jour à chaque démarrage par ${chrome.updater || "l'updater Google"}${fixed}\n${when}`);
+  if (chrome.error) return { ok: false, text: `Chrome ${chrome.version || "?"} : mise à jour impossible`, title: `${chrome.error}\n${when}` };
+  const late = Boolean(chromeHead && chrome.version && versionBefore(chrome.version, chromeHead));
+  const title = [
+    `Chrome ${chrome.version || "?"}${chrome.previous ? ` (depuis ${chrome.previous})` : ""}`,
+    late ? `En retard : Google en est à ${chromeHead}` : null,
+    `Mise à jour lancée à chaque démarrage par ${chrome.updater || "l'updater Google"}`,
+    asList(chrome.policyFixed).length ? "Mises à jour Chrome réactivées (elles étaient bloquées par une stratégie)" : null,
+    when,
+  ].filter(Boolean).join("\n");
+  return { ok: true, name: "Chrome", title, badge: late ? badge(chrome.version, "warn") : null };
 }
 
 // BIOS "power on when the power comes back" (agent >= 1.32.0): readable
@@ -727,32 +763,6 @@ function displaysCheck(displays) {
   return check(false, text, title);
 }
 
-// Settings the agent forces into the booth's event files (agent >= 1.53.0):
-// the live view on the welcome screen, which the booth software does not apply
-// from the event it downloads. Nothing is shown when there is nothing to force
-// (mother station, or once the list is emptied after the vendor's fix).
-function eventSettingsCheck(settings) {
-  if (!settings) return null;
-
-  const forced = asList(settings.settings);
-  const events = Number(settings.events) || 0;
-  const ok = Number(settings.ok) || 0;
-  const failed = asList(settings.failed);
-  const title = [
-    ...forced.map((s) => `Forcé dans chaque event : ${s}`),
-    `${Number(settings.fixed) || 0} fichier(s) réécrit(s) depuis le démarrage de l'agent`,
-    ...failed.map((f) => `ERREUR ${f.file} : ${f.error}`),
-  ].join("\n");
-
-  const label = `${forced.length} réglage${forced.length > 1 ? "s" : ""} forcé${forced.length > 1 ? "s" : ""}`;
-
-  // No event file at all: the booth has not synchronised yet, so nothing was
-  // forced and the welcome screen will show whatever the event brings.
-  if (events === 0) return check(null, `${label} : aucun event sur la borne`, title);
-  if (ok < events) return check(false, `${label} sur ${ok}/${events} events`, title);
-  return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
-}
-
 // The sticker packs the booth keeps, so that an event does not carry them
 // (agent >= 1.62.0). "missing" are the stickers an event lists
 // that are neither in its folder nor in a pack: empty cells for the guests.
@@ -762,7 +772,6 @@ function stickerPacksCheck(packs) {
   const held = asList(packs.packs);
   const missing = asList(packs.missing);
   const failed = asList(packs.failed);
-  const events = Number(packs.events) || 0;
   const title = [
     ...held.map((h) => `Pack sur la borne : ${h.replace(/ (\d+)$/, " ($1 stickers)")}`),
     `${Number(packs.filled) || 0} sticker(s) servi(s) depuis le démarrage de l'agent`,
@@ -770,26 +779,23 @@ function stickerPacksCheck(packs) {
     ...failed.map((f) => `ERREUR ${f.pack || f.file} : ${f.error}`),
   ].join("\n");
 
-  const label = `${held.length} pack${held.length > 1 ? "s" : ""} de stickers`;
-
-  if (failed.length) return check(false, `${label} : ${failed.length} en échec`, title);
-  if (held.length === 0) return check(null, "Aucun pack de stickers", title);
-  if (missing.length) return check(false, `${label} : ${missing.length} sticker(s) introuvable(s)`, title);
-  return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
+  if (failed.length) return { ok: false, text: `Stickers : ${failed.length} pack${failed.length > 1 ? "s" : ""} en échec`, title };
+  if (held.length === 0) return { ok: null, text: "Stickers : aucun pack", title };
+  if (missing.length) return { ok: false, text: `Stickers : ${missing.length} introuvable${missing.length > 1 ? "s" : ""}`, title };
+  return { ok: true, name: "Stickers", title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
 }
 
 function programsCell(s) {
   const items = [
     ...softwareChecks(s.software),
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
-    fontsCheck(s.fonts, s.templateFonts),
+    ...groupChecks(
+      videoCheck(s.startScreenVideo, s.software),
+      fontsCheck(s.fonts, s.templateFonts),
+      stickerPacksCheck(s.stickerPacks)),
+    ...groupChecks(...installChecks(s.installs), chromeCheck(s.chromeUpdate)),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),
-    videoCheck(s.startScreenVideo, s.software),
-    eventSettingsCheck(s.eventSettings),
-    stickerPacksCheck(s.stickerPacks),
-    ...installChecks(s.installs),
-    chromeCheck(s.chromeUpdate),
     autoLogonCheck(s.autoLogon),
   ].filter(Boolean);
   return el("ul", { class: "checks" }, ...items);
@@ -975,6 +981,7 @@ async function refresh() {
     const data = await api("/api/booths");
     boothTypes = data.boothTypes || [];
     brightnessRange = data.brightnessRange || brightnessRange;
+    chromeHead = data.chromeHead || null;
     dnpCodes = data.dnpCodes || dnpCodes;
     flagUnknownCodes(asList(data.unknownCodesSeen));
     const booths = data.booths || [];

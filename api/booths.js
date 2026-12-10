@@ -1,6 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { BOOTH_TYPES, DNP_CODES, BRIGHTNESS_RANGE } from "../lib/printer-alerts.js";
+import { getChromeHead } from "../lib/chrome.js";
 import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename } from "../lib/store.js";
 
 // Windows computer name: 1 to 15 letters, digits or hyphens, not only digits.
@@ -19,11 +20,12 @@ export async function GET(request) {
   let smartFlashOff;
   let lightsSettings;
   let renames;
+  let chromeHead;
   try {
     const denied = await authorizeDashboard(request);
     if (denied) return denied;
 
-    [records, types, codesSeen, smartFlashOff, lightsSettings, renames] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames()]);
+    [records, types, codesSeen, smartFlashOff, lightsSettings, renames, chromeHead] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames(), getChromeHead()]);
   } catch (error) {
     console.error(error);
     return json({ error: "Storage unavailable" }, 503);
@@ -55,6 +57,7 @@ export async function GET(request) {
     boothTypes: BOOTH_TYPES,
     brightnessRange: BRIGHTNESS_RANGE,
     dnpCodes: DNP_CODES,
+    chromeHead,
     unknownCodesSeen: codesSeen.filter((entry) => !(entry.code in DNP_CODES)).map((entry) => entry.code),
     booths,
   });

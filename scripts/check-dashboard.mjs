@@ -49,6 +49,7 @@ const printer = (extra) => ({
 
 const booths = {
   boothTypes: ["Station mère", "Signature"],
+  chromeHead: "158.0.8127.108",
   dnpCodes: { 0: "En attente", 1: "Impression", 1100: "Fin de papier", 1300: "Bourrage papier" },
   unknownCodesSeen: [4242],
   booths: [
@@ -97,6 +98,7 @@ const booths = {
         kiosk: { appliedAt: now, done: ["power", "oobe", "scaling", "users"], errors: ["shortcuts: boom"], shortcutsFixed: 1, autoLogon: "booth" },
         autoLogon: { enabled: false, user: null, domain: null, registryPwd: false, domainOk: true,
           unattended: { unattended: false, delaySeconds: null, source: "power-on", checkedAt: now } },
+        chromeUpdate: { at: now, version: "158.0.8127.89", previous: null, updater: "GoogleUpdater", policyFixed: [], error: null },
         installs: [{ name: "Notepad++", installed: true, error: null }, { name: "X", installed: false, error: "boom" }],
         cleanup: { at: now, removed: ["Microsoft.BingNews"], errors: ["OneDrive: boom"] },
         hardware: { manufacturer: "GEEKOM", model: "A7", acPowerRecovery: null, source: null },
@@ -176,11 +178,11 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 // stickers one is read back from the row it was just drawn into.
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
-const rows = flatten(document.getElementById("booths"));
-for (const expected of ["Pilote Other : erreur", "1 pack de stickers : 1 sticker(s) introuvable(s)", "3 réglages forcés sur 41/42 events"]) {
+const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
+for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête"]) {
+for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 

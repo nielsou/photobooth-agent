@@ -545,7 +545,7 @@ function Get-AgentStatus {
         lightsDiag        = $(try { Get-LightsDiagnostics -Arduino $Arduino } catch { $null })
         kiosk             = $KioskStatus
         installs          = $InstallStatus
-        chromeUpdate      = $ChromeUpdate
+        chromeUpdate      = $(try { Get-ChromeStatus } catch { $ChromeUpdate })
         cleanup           = $CleanupStatus
         previousBoothId   = $PreviousBoothId
         computerNameNext  = $(try { $Next = Get-PendingComputerName; if ($Next -and $Next -ne $env:COMPUTERNAME) { $Next } else { $null } } catch { $null })
@@ -3549,17 +3549,35 @@ function Get-ChromeVersion {
 
 # The updater Google ships: GoogleUpdater (since 2023) first, then the
 # historical GoogleUpdate.exe, whose path is in the registry.
+# "--wake --system" is what Google's own scheduled task runs. Without --system
+# (before 1.63.0) the updater looked for itself in the account's profile, found
+# nothing, updated nothing and still exited 0.
 function Get-ChromeUpdater {
     $Roots = @("${env:ProgramFiles(x86)}\Google\GoogleUpdater", "$env:ProgramFiles\Google\GoogleUpdater")
     $New = Get-ChildItem -Path $Roots -Filter "updater.exe" -Recurse -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($New) { return [PSCustomObject]@{ name = "GoogleUpdater"; path = $New.FullName; args = @("--wake-all") } }
+    if ($New) { return [PSCustomObject]@{ name = "GoogleUpdater"; path = $New.FullName; args = @("--wake", "--system") } }
 
     foreach ($Key in @("HKLM:\SOFTWARE\WOW6432Node\Google\Update", "HKLM:\SOFTWARE\Google\Update")) {
         $Path = (Get-ItemProperty -Path $Key -Name "path" -ErrorAction SilentlyContinue).path
         if ($Path -and (Test-Path $Path)) { return [PSCustomObject]@{ name = "GoogleUpdate"; path = $Path; args = @("/ua", "/installsource", "scheduler") } }
     }
     return $null
+}
+
+# The update goes on in the background long after Update-Chrome returned: the
+# version is read again for each heartbeat (before 1.63.0 the dashboard showed
+# the one from power-on until the next power-on).
+function Get-ChromeStatus {
+    if ($ChromeUpdate) {
+        $Now = Get-ChromeVersion
+        if ($Now -and $Now -ne $ChromeUpdate.version) {
+            Write-Log "Chrome updated: $($ChromeUpdate.version) -> $Now"
+            if (-not $ChromeUpdate.previous) { $ChromeUpdate.previous = $ChromeUpdate.version }
+            $ChromeUpdate.version = $Now
+        }
+    }
+    return $ChromeUpdate
 }
 
 function Update-Chrome {
