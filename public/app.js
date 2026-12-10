@@ -918,7 +918,8 @@ function boothPrinterNotes(spooler, popupShown) {
     notes.push(el("span", { title: `Service d'impression Windows : ${spooler}` }, badge("Spouleur arrêté", "bad")));
   }
 
-  if (popupShown) {
+  // The camera's own is told in its column (cameraCell).
+  if (popupShown && popupShown !== "camera") {
     notes.push(el("span", { class: "hint", title: "Popup affichée sur l'écran du booth" },
       `popup « ${POPUP_LABELS[popupShown] || popupShown} » à l'écran`));
   }
@@ -928,7 +929,7 @@ function boothPrinterNotes(spooler, popupShown) {
 
 // Caméra column (agent >= 1.36.0): the camera dslrBooth last connected,
 // present or not in Windows right now (switched off / booth not opened).
-function cameraCell(camera) {
+function cameraCell(camera, popupShown) {
   if (camera === undefined) return el("span", { class: "hint" }, "?");
   if (!camera || !camera.expected) {
     const seen = asList(camera && camera.present);
@@ -938,6 +939,7 @@ function cameraCell(camera) {
     `Caméra du booth : ${camera.expected}`,
     `Vue par Windows : ${asList(camera.present).join(", ") || "aucune"}`,
     camera.ok ? null : "Ouvrir le booth et allumer la caméra, puis relancer LumaBooth.",
+    popupShown === "camera" ? `Popup « ${POPUP_LABELS.camera} » à l'écran de la borne` : null,
   ].filter(Boolean).join("\n");
   return el("ul", { class: "printers", title },
     el("li", {}, badge(camera.ok ? "Branchée" : "Absente", camera.ok ? "ok" : "bad"), el("span", {}, camera.expected)));
@@ -971,7 +973,7 @@ function boothRow(booth) {
       state,
       el("div", { class: "hint" }, formatAge(booth.ageSeconds))),
     el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings), lightsNote(s.lights, s.arduino)),
-    el("td", {}, cameraCell(s.camera)),
+    el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
       printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null),

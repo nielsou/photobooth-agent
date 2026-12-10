@@ -123,7 +123,7 @@ const booths = {
       },
     },
     { boothId: "OFFLINE-OLD", type: "Signature", online: false, ageSeconds: 9000, receivedAt: now,
-      status: { agentVersion: "1.2.0", software: [], internet: false, spooler: "Stopped", printers: [],
+      status: { agentVersion: "1.2.0", printerAlert: "camera", camera: { expected: "ZV-1F", present: [], ok: false }, software: [], internet: false, spooler: "Stopped", printers: [],
         autoLogon: { enabled: false, domainOk: true, unattended: { unattended: true, delaySeconds: 42, source: "boot", checkedAt: now } } } },
     { boothId: "NO-STATUS", online: false, ageSeconds: null, receivedAt: null, status: null },
   ],
@@ -201,7 +201,7 @@ const late = [];
 const collect = (node) => { if (node?.className === "late") late.push(flatten(node)); for (const child of node?.children || []) collect(child); };
 collect(document.getElementById("booths"));
 if (!late.includes("Stickers")) throw new Error(`stickers not in orange: ${late}`);
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable"]) {
+for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable", "Appareil photo non détecté"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 
