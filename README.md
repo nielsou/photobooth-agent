@@ -121,9 +121,9 @@ Prod sheet from the server, which is a Google service account, its key and a She
 client for a name. The referents know which booth is where.
 
 Nothing here is secret: the five values live in Vercel's environment variables
-(`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`,
+(`TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_WHATSAPP_FROM`,
 `TWILIO_ALERT_CONTENT_SID`, `ALERT_WHATSAPP_TO`) and the alerts stay off until all
-five are set.
+five are set. The dashboard says so in red while one is missing.
 
 **WhatsApp refuses free text to someone who has not written to that number within
 24 h**, and a referent never writes to the booths' number. So the alert goes out as

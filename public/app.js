@@ -1036,7 +1036,8 @@ async function refresh() {
       $("tabs").hidden = false;
       showTab(currentTab);
     }
-    showError("");
+    const alertsOff = asList(data.alertsMissing);
+    showError(alertsOff.length ? `Alertes WhatsApp coupées : réglage absent dans Vercel (${alertsOff.join(", ")}).` : "");
     $("summary").textContent = `${online}/${booths.length} en ligne`
       + (troubled ? ` · ${troubled} imprimante${troubled > 1 ? "s" : ""} en défaut` : "");
     $("updated").textContent = `MAJ ${new Date().toLocaleTimeString()}`;

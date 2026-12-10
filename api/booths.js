@@ -1,6 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { BOOTH_TYPES, DNP_CODES, BRIGHTNESS_RANGE } from "../lib/printer-alerts.js";
+import { missingAlertSettings } from "../lib/booth-alerts.js";
 import { getChromeHead } from "../lib/chrome.js";
 import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename, getHistories } from "../lib/store.js";
 
@@ -60,6 +61,7 @@ export async function GET(request) {
     brightnessRange: BRIGHTNESS_RANGE,
     dnpCodes: DNP_CODES,
     chromeHead,
+    alertsMissing: missingAlertSettings(),
     unknownCodesSeen: codesSeen.filter((entry) => !(entry.code in DNP_CODES)).map((entry) => entry.code),
     booths,
   });
