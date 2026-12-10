@@ -790,6 +790,31 @@ function eventSettingsCheck(settings) {
   return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
 }
 
+// The sticker packs the booth keeps, so that an event does not carry them
+// (agent >= 1.62.0). "manquants" are the names no local pack holds: the
+// stickers made for one client, which the booth software downloads as before,
+// and the sign that a pack was renamed behind the agent's back.
+function stickerPacksCheck(packs) {
+  if (!packs) return null;
+
+  const held = asList(packs.packs);
+  const missing = asList(packs.missing);
+  const failed = asList(packs.failed);
+  const events = Number(packs.events) || 0;
+  const title = [
+    ...held.map((h) => `Pack sur la borne : ${h.replace(/ (\d+)$/, " ($1 stickers)")}`),
+    `${Number(packs.filled) || 0} sticker(s) servi(s) depuis le démarrage de l'agent`,
+    ...(missing.length ? [`Hors packs (${missing.length}) : ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`] : []),
+    ...failed.map((f) => `ERREUR ${f.pack || f.file} : ${f.error}`),
+  ].join("\n");
+
+  const label = `${held.length} pack${held.length > 1 ? "s" : ""} de stickers`;
+
+  if (failed.length) return check(false, `${label} : ${failed.length} en échec`, title);
+  if (held.length === 0) return check(null, "Aucun pack de stickers", title);
+  return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
+}
+
 function programsCell(s) {
   const items = [
     ...softwareChecks(s.software),
@@ -801,6 +826,7 @@ function programsCell(s) {
     displaysCheck(s.displays),
     videoCheck(s.startScreenVideo, s.software),
     eventSettingsCheck(s.eventSettings),
+    stickerPacksCheck(s.stickerPacks),
     kioskCheck(s.kiosk),
     cleanupCheck(s.cleanup),
     ...installChecks(s.installs),

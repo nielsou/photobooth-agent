@@ -335,6 +335,42 @@ BOM. The synchronisation brings an event back from the cloud with the old value,
 so a file is checked again as soon as its size or date changes. The dashboard shows
 "N réglages forcés sur X events", red when a file could not be rewritten.
 
+### Sticker packs
+
+`STICKER_PACKS` (`lib/printer-alerts.js`), served in `stickerPacks` to every booth:
+the sticker packs ("digital props") used all year, kept on the machine so that an
+event stops carrying them. Each entry is `{ name, url, sha256 }`, the url a public
+Drive link like the welcome video and the drivers; a pack whose fingerprint moved is
+refused. The agent downloads them once, at setup, into
+`C:\ProgramData\PhotoboothAgent\stickers\<name>\`, and takes off a pack the
+dashboard no longer lists.
+
+An event lists its stickers in its `.lcfg` as bare file names
+(`DigitalPropsAssetIds`, with `DigitalPropsStyle` at `Custom`) and the booth
+software downloads each one into `AppData\Roaming\dslrBooth\EventAssets\<event
+id>\`, next to the event settings. It never reuses what it already has: measured on
+A7 on 2026-12-10, the same Christmas pack of 80 files came down once per event for
+eight events in a row, about a minute each, 39 MB on disk for 4.9 MB of distinct
+files -- and the same 80 files are uploaded again every time an event is created,
+which is what makes the creation slow.
+
+So the agent fills each event's folder from the packs it holds, in the same
+five-second pass as the event settings. The event's own list is the instruction: a
+name a local pack holds is served from the booth, a name no pack holds is left alone
+for the booth software to download from the cloud as before. Stickers made for one
+client therefore need no special case -- they are simply the names no pack has, and
+the dashboard lists them ("Hors packs").
+
+The files have to be in the event's own folder, not in a shared one: the booth
+software drops from the list every sticker it does not find there, without saying so,
+and falls back to its own gallery (seen on 2026-11-09 with a shared cloud folder).
+The dashboard shows "N packs de stickers sur X events", red when a pack could not be
+downloaded or unpacked.
+
+Once a pack is on the booths, an event can be created without uploading those
+files at all. Keep the names in `DigitalPropsAssetIds`: that list is what the
+agent reads.
+
 ### Lights (Arduino / Smart Flash)
 
 The dslrBooth trigger script (`DSLR_Tiggers.bat`) is in `lib/lights-script.js` (it used

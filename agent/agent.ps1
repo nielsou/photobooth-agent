@@ -540,6 +540,7 @@ function Get-AgentStatus {
         drivers           = $DriversStatus
         startScreenVideo  = $StartScreenStatus
         eventSettings     = $BoothSettingsStatus
+        stickerPacks      = $StickerPacksStatus
         lights            = $(Get-LightsState -Arduino $Arduino)
         lightsDiag        = $(try { Get-LightsDiagnostics -Arduino $Arduino } catch { $null })
         kiosk             = $KioskStatus
@@ -877,6 +878,7 @@ function Update-BoothConfig {
     $script:BoothType = $Body.type
     $script:StartScreenVideo = $Body.startScreenVideo
     $script:BoothSettings = @($Body.boothSettings | Where-Object { $_ })
+    $script:StickerPacks = @($Body.stickerPacks | Where-Object { $_ })
     $script:LightsScript = $Body.lightsScript
     $script:Kiosk = [bool]$Body.kiosk
     $script:RenameTo = $Body.rename
@@ -2240,6 +2242,190 @@ function Set-EventSettings {
         ok       = $Ok
         fixed    = $script:BoothSettingsFixed
         failed   = @($Errors)
+    }
+}
+
+# --------------------------------------------------
+# STICKER PACKS
+# --------------------------------------------------
+
+# The stickers ("digital props") an event offers are listed in its .lcfg as
+# bare file names, and the booth software downloads them one file at a time
+# into "EventAssets\<event id>", next to the event settings. It never reuses
+# what it already has: the same Christmas pack of 80 files came down once per
+# event for eight events in a row on A7 (measured 2026-12-10, about a minute
+# each), and it is uploaded again every time an event is created.
+#
+# So the packs used all year are kept here instead, once per booth, and the
+# agent puts the files an event asks for into that event's own folder. Only
+# the stickers made for one client still travel with it. The event's own list
+# is the instruction: a name a local pack holds is served from here, a name no
+# pack holds is left alone for the booth software to download as before. The
+# files have to be in the event's folder, not in a shared one: the booth
+# software drops from the list every sticker it does not find there, without
+# saying so, and falls back to its own gallery.
+$StickerPacks = @()
+$StickerPacksStatus = $null
+# Name -> file on this machine, from the packs that are unpacked. First pack
+# in the list wins, so the server decides which one a shared name comes from.
+$StickerFiles = @{}
+$StickerPacksHeld = @()
+$StickerPacksErrors = @()
+# Events already filled, by folder, as "<lcfg ticks>/<files in the folder>".
+$StickersSeen = @{}
+$StickersFilled = 0
+
+function Install-StickerPacks {
+
+    $Wanted = @($script:StickerPacks | Where-Object { $_.name -and $_.url -and $_.sha256 })
+    $Root = "$AgentDir\stickers"
+    $Files = @{}
+    $Held = @()
+    $Errors = @()
+
+    foreach ($Pack in $Wanted) {
+
+        $Folder = Join-Path $Root $Pack.name
+        $Zip = "$Folder.zip"
+
+        try {
+            $ZipOk = (Test-Path $Zip) -and (Get-FileHash -Path $Zip -Algorithm SHA256).Hash -eq $Pack.sha256
+
+            if (-not $ZipOk) {
+                New-Item -ItemType Directory -Path $Root -Force | Out-Null
+                Write-Log "Sticker pack $($Pack.name): downloading"
+                Invoke-WebRequest -Uri $Pack.url -OutFile "$Zip.new" -TimeoutSec 600 -UseBasicParsing -ErrorAction Stop
+
+                # A pack replaced on the Drive is refused, like the drivers and
+                # the welcome video: these files end up on the booths.
+                $Hash = (Get-FileHash -Path "$Zip.new" -Algorithm SHA256).Hash
+                if ($Hash -ne $Pack.sha256) {
+                    Remove-Item "$Zip.new" -Force -ErrorAction SilentlyContinue
+                    throw "fingerprint mismatch ($Hash), refused"
+                }
+
+                Move-Item -Path "$Zip.new" -Destination $Zip -Force
+                Remove-Item -Path $Folder -Recurse -Force -ErrorAction SilentlyContinue
+            }
+
+            if (-not (Test-Path $Folder)) {
+                Expand-Archive -Path $Zip -DestinationPath $Folder -Force -ErrorAction Stop
+                Write-Log "Sticker pack $($Pack.name): unpacked"
+            }
+
+            # Flat list of names, whatever folders the zip has inside: the
+            # event asks for "bonnet.png", not for a path.
+            $Png = @(Get-ChildItem -Path $Folder -File -Recurse -ErrorAction Stop |
+                Where-Object { $_.Extension -match '^\.(png|jpg|jpeg)$' })
+
+            if ($Png.Count -eq 0) { throw "no image in the pack" }
+
+            foreach ($Image in $Png) {
+                if (-not $Files.ContainsKey($Image.Name)) { $Files[$Image.Name] = $Image.FullName }
+            }
+
+            $Held += "$($Pack.name) $($Png.Count)"
+        }
+        catch {
+            $Errors += [PSCustomObject]@{ pack = $Pack.name; error = $_.Exception.Message }
+            Write-Log "Sticker pack error ($($Pack.name)): $($_.Exception.Message)"
+        }
+    }
+
+    # A pack the dashboard no longer lists is taken off the booth: these are
+    # tens of megabytes each, and a stale pack would keep serving its files.
+    if (Test-Path $Root) {
+        $Keep = @($Wanted | ForEach-Object { $_.name })
+        # The folder and its zip are one pack: grouped, so it is said once.
+        foreach ($Group in Get-ChildItem -Path $Root -ErrorAction SilentlyContinue | Group-Object BaseName) {
+            if ($Keep -contains $Group.Name) { continue }
+            $Group.Group | ForEach-Object { Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+            Write-Log "Sticker pack $($Group.Name): removed, no longer listed"
+        }
+    }
+
+    $script:StickerFiles = $Files
+    $script:StickerPacksHeld = $Held
+    $script:StickerPacksErrors = @($Errors)
+
+    # Events are filled again: a pack that has just arrived has files to place
+    # in events the agent had already looked at.
+    $script:StickersSeen = @{}
+}
+
+function Set-EventStickers {
+
+    if ($script:StickerFiles.Count -eq 0 -and $script:StickerPacksHeld.Count -eq 0) {
+        $script:StickerPacksStatus = $null
+        return
+    }
+
+    $Events = 0
+    $Missing = @()
+    # A pack that failed to arrive is reported with the events, so one card
+    # tells the whole story.
+    $Errors = @($script:StickerPacksErrors)
+
+    foreach ($File in Get-EventSettingsFiles) {
+
+        # "EventSettings" and "EventAssets" sit side by side.
+        $Folder = Join-Path (Join-Path $File.Directory.Parent.FullName "EventAssets") ([IO.Path]::GetFileNameWithoutExtension($File.Name))
+        $Stamp = "$($File.LastWriteTimeUtc.Ticks)/$(@(Get-ChildItem -Path $Folder -File -ErrorAction SilentlyContinue).Count)"
+
+        if ($script:StickersSeen[$Folder] -eq $Stamp) {
+            $Events++
+            continue
+        }
+
+        try {
+            # Read only: the file keeps the formatting the booth software gave
+            # it (see Set-EventSettings), nothing is written back to it.
+            $Event = [IO.File]::ReadAllText($File.FullName) | ConvertFrom-Json
+            $Names = @($Event.DigitalPropsAssetIds | Where-Object { $_ -and $_ -notmatch '[\\/]' })
+            $Events++
+
+            if ($Names.Count -eq 0) {
+                $script:StickersSeen[$Folder] = $Stamp
+                continue
+            }
+
+            $Placed = @()
+
+            foreach ($Name in $Names) {
+                if (Test-Path -LiteralPath (Join-Path $Folder $Name)) { continue }
+
+                if (-not $script:StickerFiles.ContainsKey($Name)) {
+                    # Made for this client: the booth software downloads it.
+                    $Missing += $Name
+                    continue
+                }
+
+                New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+                Copy-Item -Path $script:StickerFiles[$Name] -Destination (Join-Path $Folder $Name) -Force -ErrorAction Stop
+                $Placed += $Name
+            }
+
+            if ($Placed.Count -gt 0) {
+                $script:StickersFilled += $Placed.Count
+                Write-Log "Stickers ($($Event.Name)): $($Placed.Count) file(s) served from the packs"
+            }
+
+            $script:StickersSeen[$Folder] = "$($File.LastWriteTimeUtc.Ticks)/$(@(Get-ChildItem -Path $Folder -File -ErrorAction SilentlyContinue).Count)"
+        }
+        catch {
+            $Errors += [PSCustomObject]@{ file = $File.Name; error = $_.Exception.Message }
+            Write-Log "Stickers error ($($File.Name)): $($_.Exception.Message)"
+        }
+    }
+
+    $script:StickerPacksStatus = [PSCustomObject]@{
+        packs   = @($script:StickerPacksHeld)
+        events  = $Events
+        filled  = $script:StickersFilled
+        # Names no pack holds: the stickers made for one client, and the sign
+        # that a pack was renamed behind the agent's back.
+        missing = @($Missing | Sort-Object -Unique)
+        failed  = @($Errors)
     }
 }
 
@@ -3886,7 +4072,7 @@ catch {
 # dashboard or Drive cannot be reached. A booth without a type in the
 # dashboard keeps checking its config hourly, to pick it up once it is set.
 $BoothType = $null
-$SetupDone = @{ config = $false; drivers = $false; fonts = $false; video = $false; lights = $false; kiosk = $false; installs = $false; inventory = $false }
+$SetupDone = @{ config = $false; drivers = $false; fonts = $false; video = $false; stickers = $false; lights = $false; kiosk = $false; installs = $false; inventory = $false }
 $NextLightsFix = Get-Date
 $NextConfigCheck = (Get-Date).AddMinutes(1)
 $NextSetupTry = Get-Date
@@ -3913,7 +4099,7 @@ while ($true) {
     $LastLoopTime = Get-Date
 
     if ($Gap -gt 10) {
-        $SetupDone = @{ config = $false; drivers = $false; fonts = $false; video = $false; lights = $false; kiosk = $false; installs = $false; inventory = $false }
+        $SetupDone = @{ config = $false; drivers = $false; fonts = $false; video = $false; stickers = $false; lights = $false; kiosk = $false; installs = $false; inventory = $false }
         $NextSetupTry = Get-Date
         $LogonWatchSince = Get-Date
 
@@ -3979,7 +4165,7 @@ while ($true) {
         }
     }
 
-    if (-not ($SetupDone.config -and $SetupDone.drivers -and $SetupDone.fonts -and $SetupDone.video -and $SetupDone.lights -and $SetupDone.kiosk -and $SetupDone.installs -and $SetupDone.inventory) -and (Get-Date) -ge $NextSetupTry) {
+    if (-not ($SetupDone.config -and $SetupDone.drivers -and $SetupDone.fonts -and $SetupDone.video -and $SetupDone.stickers -and $SetupDone.lights -and $SetupDone.kiosk -and $SetupDone.installs -and $SetupDone.inventory) -and (Get-Date) -ge $NextSetupTry) {
 
         $NextSetupTry = (Get-Date).AddMinutes(5)
 
@@ -4014,6 +4200,13 @@ while ($true) {
         if ($SetupDone.config -and -not $SetupDone.video) {
             try { Install-StartScreenVideo; $SetupDone.video = $true }
             catch { Write-Log "Welcome video error: $($_.Exception.Message)" }
+        }
+
+        # Tens of megabytes, once per booth: downloaded here, not in the
+        # five-second loop that places the files.
+        if ($SetupDone.config -and -not $SetupDone.stickers) {
+            try { Install-StickerPacks; $SetupDone.stickers = $true }
+            catch { Write-Log "Sticker packs error: $($_.Exception.Message)" }
         }
 
         # Local settings only: never retried, whatever happens.
@@ -4207,6 +4400,9 @@ while ($true) {
             $NextSettingsCheck = (Get-Date).AddSeconds($SettingsCheckInterval)
             try { Set-EventSettings }
             catch { Write-Log "Event settings error: $($_.Exception.Message)" }
+
+            try { Set-EventStickers }
+            catch { Write-Log "Stickers error: $($_.Exception.Message)" }
         }
 
         if ((Get-Date) -ge $NextUpdateCheck -and (Get-Date) -lt $NextHeartbeat) {

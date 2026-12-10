@@ -109,6 +109,7 @@ const booths = {
         ],
         startScreenVideo: { app: "dslrBooth", targets: [{ app: "dslrBooth", path: "C:/booth/x.mp4", ok: false, error: "in use" }] },
         eventSettings: { settings: ["IsShowTemplateDuringLiveViewEnabled=true", "NotIsShowTemplateDuringLiveViewEnabled=false", "LiveViewStartScreen=true"], events: 42, ok: 41, fixed: 12, failed: [{ file: "x.lcfg", error: "in use" }] },
+        stickerPacks: { packs: ["noel 80"], events: 7, filled: 160, missing: ["logo-client.png"], failed: [] },
         dnpDevices: [{ statusCode: 1300, mediaRemaining: 12 }],
         printers: [
           printer({ dnp: { mediaRemaining: 12, statusCode: 1300, errors: [] }, queueJobs: 2, oldestJobSeconds: 300,
@@ -170,6 +171,15 @@ await app.refresh();
 const rendered = document.getElementById("booths").children.length;
 if (document.getElementById("error").textContent) throw new Error("booths: " + document.getElementById("error").textContent);
 if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths.length} rows, got ${rendered}`);
+
+// A card that renders nothing is the failure this harness exists for: the
+// stickers one is read back from the row it was just drawn into.
+const flatten = (node) =>
+  typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
+const rows = flatten(document.getElementById("booths"));
+for (const expected of ["1 pack de stickers sur 7 events", "3 réglages forcés sur 41/42 events"]) {
+  if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
+}
 
 await app.loadConfig();
 if (document.getElementById("error").textContent) throw new Error("config: " + document.getElementById("error").textContent);
