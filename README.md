@@ -112,7 +112,9 @@ time the booth reported.
 `lib/booth-alerts.js`: when a heartbeat says the booth is showing a problem popup
 (`printerAlert`: paper jam, no paper, camera missing...) and it lasts (1 to 10 min
 depending on the problem, `ALERT_RULES`), `/api/heartbeat` sends one WhatsApp message
-through Twilio, to each referent in `ALERT_WHATSAPP_TO`. Low paper, and the end of the
+through Twilio, to each referent in `ALERT_WHATSAPP_TO`. The first 5 min
+after the booth is switched on (or LumaBooth started) do not count, the camera is being
+turned on. Low paper, and the end of the
 roll on Cinebooth 150 (not reloaded), are never sent. A second
 message says when a problem that was sent is over ("RÉGLÉ - Bourrage papier, au bout de
 12 min"): seen working for 2 min, LumaBooth open, the camera or the printer answering. A

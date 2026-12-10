@@ -1,7 +1,7 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory } from "../lib/store.js";
-import { reportingPrinter } from "../lib/history.js";
+import { reportingPrinter, poweredOnSince } from "../lib/history.js";
 import { reportBoothProblem } from "../lib/booth-alerts.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -109,15 +109,16 @@ export async function POST(request) {
   }
 
   // When the booth is on, and since when its printer is in this state (best effort).
+  let history = null;
   try {
-    await updateHistory(boothId, status, receivedAt);
+    history = await updateHistory(boothId, status, receivedAt);
   } catch (error) {
     console.error(error);
   }
 
   // Email + WhatsApp to the team when the problem lasts (best effort).
   try {
-    await reportBoothProblem(boothId, status, receivedAt);
+    await reportBoothProblem(boothId, status, receivedAt, poweredOnSince(history, status, receivedAt));
   } catch (error) {
     console.error(error);
   }
