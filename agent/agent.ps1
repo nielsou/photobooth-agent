@@ -3626,7 +3626,11 @@ function Update-Chrome {
         $script:ChromeJob = [PSCustomObject]@{ bundle = $Bundle; since = Get-Date; installing = $false }
         return
     }
-    catch { Write-Log "Chrome update: Google's updater cannot be asked ($($_.Exception.Message)), woken instead" }
+    catch {
+        Write-Log "Chrome update: Google's updater cannot be asked ($($_.Exception.Message)), woken instead"
+        # Said on the dashboard: SIGNATURE-4 stayed on 155 without a word.
+        $script:ChromeUpdate.error = "Google's updater cannot be asked: $($_.Exception.Message)"
+    }
 
     # Second best: the updater woken, free to find nothing to do yet.
     $script:ChromeUpdate.state = "woken"
