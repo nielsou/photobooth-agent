@@ -208,7 +208,7 @@ client's Wi-Fi is usually filed as Public while the rule Windows made at the fir
 launch covers one profile only. Every 10 minutes (agent >= 1.54.0) the agent sets
 those rules to allow the installed exe on every profile, creates `<App>.exe` when there
 is none, and disables enabled inbound block rules for the exe (Windows makes one when
-its own prompt is cancelled; a block always wins). Dashboard: `firewall.apps`.
+its own prompt is cancelled; a block always wins). Reported in `firewall.apps` (not on the dashboard).
 
 ### Printer drivers
 

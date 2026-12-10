@@ -198,6 +198,13 @@ function mediaView(dnp) {
   return el("span", { class: `badge ${kind}`, title: details }, `${left} tirage${left > 1 ? "s" : ""}`);
 }
 
+// Older agents (< 1.4.0) don't report connection/queue details.
+function printerReady(p) {
+  const problems = printerProblems(p);
+  return p.connected === true && !problems.some(([, s]) => s === "bad")
+    && !problems.some(([label]) => label === "Impression");
+}
+
 function printersCell(boothId, printers) {
   const list = asList(printers).filter((p) => !VIRTUAL_PRINTER.test(p.name || ""));
 
@@ -207,9 +214,7 @@ function printersCell(boothId, printers) {
     const problems = printerProblems(p);
     const connection = p.connection === "usb" ? "USB" : p.connection === "network" ? "Réseau" : null;
 
-    // Older agents (< 1.4.0) don't report connection/queue details.
-    const ready = p.connected === true && !problems.some(([, s]) => s === "bad")
-      && !problems.some(([label]) => label === "Impression");
+    const ready = printerReady(p);
 
     // Two lines on phones (state + name / connection + queue), one on desktop.
     return el("li", {},
@@ -527,29 +532,6 @@ function stripPrinterCheck(strip) {
   return check(true, "Secondaire OK", explained, ...badges);
 }
 
-// Windows firewall rules the booth software needs for fotoShare (agent >=
-// 1.54.0): the agent repairs them; a red line means it could not, or that the
-// check itself failed (agent >= 1.55.0 reports why).
-function firewallChecks(firewall) {
-  if (!firewall) return [];
-  if (firewall.error) return [check(false, "Pare-feu : vérification en échec", `${firewall.error}\nVérifié le ${formatDate(firewall.checkedAt)}`)];
-  const apps = asList(firewall.apps);
-  if (apps.length === 0) return [check(null, "Pare-feu : LumaBooth introuvable", `Vérifié le ${formatDate(firewall.checkedAt)}`)];
-  return apps.map((a) => {
-    const errors = asList(a.errors);
-    const lastFix = asList(a.lastFix);
-    const title = [
-      a.exe,
-      ...errors.map((e) => `Erreur : ${e}`),
-      ...(lastFix.length ? [`Réparé le ${formatDate(a.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
-      `Vérifié le ${formatDate(firewall.checkedAt)}, toutes les 10 min`,
-    ].join("\n");
-    return errors.length
-      ? check(false, `Pare-feu ${a.app} : non réparé`, title)
-      : check(true, `Pare-feu ${a.app}`, title, ...(lastFix.length ? [badge("réparé", "warn")] : []));
-  });
-}
-
 // The booth type's printer plugged in but without a print queue (agent
 // repairs it), or a plugged-in printer its driver does not know (agent >=
 // 1.39.0), or seen on USB but never enumerated as a printer by Windows (agent
@@ -594,14 +576,17 @@ function printerSetupChecks(setup, repair) {
   }).filter(Boolean);
 }
 
-// Drivers the booth type needs (agent >= 1.15.0); "manual" ones (Citizen)
-// are only checked (agent >= 1.22.0).
+// Printer drivers the booth type needs (agent >= 1.15.0), in the printers
+// column; "manual" ones (Citizen) are only checked (agent >= 1.22.0). Only the
+// ones that are not installed: a printer that is ready has its driver.
 // The Arduino (CH341) driver is not listed: the Smart Flash badge already says
 // "Pilote manquant" when it is missing.
-function driverChecks(drivers) {
-  return asList(drivers).filter((d) => !/arduino/i.test(d.name || "")).map((d) => d.installed
-    ? check(true, `Pilote ${d.name}`)
-    : d.manual
+function driverChecks(drivers, printers) {
+  const ready = asList(printers).filter(printerReady);
+  return asList(drivers)
+    .filter((d) => !d.installed && !/arduino/i.test(d.name || ""))
+    .filter((d) => !ready.some((p) => (p.name || "").includes(d.name)))
+    .map((d) => d.manual
       ? check(false, `Pilote ${d.name} : à installer à la main`, "Pas installé automatiquement par l'agent")
       : check(false, `Pilote ${d.name} : ${d.error ? "erreur" : "manquant"}`, d.error || ""));
 }
@@ -629,42 +614,6 @@ function videoCheck(video, software) {
   return targets.every((t) => t.ok)
     ? check(true, `Vidéo d'accueil (${video.app})`, title)
     : check(false, `Vidéo d'accueil (${video.app}) : erreur`, title);
-}
-
-// Kiosk settings applied at power-on on booths (agent >= 1.22.0): no sleep,
-// lock, screensaver, notifications; startup shortcut maximized.
-const KIOSK_PARTS = { power: "veille et écran", updates: "redémarrages Windows Update", oobe: "écrans de configuration après mise à jour", scaling: "échelle d'affichage 100 % (à la prochaine ouverture de session)", users: "écran de veille et notifications", shortcuts: "raccourci de démarrage", autostart: "logiciel photo au démarrage", password: "compte sans mot de passe" };
-
-function kioskCheck(kiosk) {
-  if (!kiosk) return null;
-  const errors = asList(kiosk.errors);
-  const title = [
-    `Appliqué le ${formatDate(kiosk.appliedAt)}`,
-    ...asList(kiosk.done).map((part) => `OK : ${KIOSK_PARTS[part] || part}`),
-    ...errors.map((error) => `ERREUR ${error}`),
-    kiosk.shortcutsFixed ? `${kiosk.shortcutsFixed} raccourci(s) passé(s) en maximisé` : null,
-    // 1.48.0: the booth software is in the Startup folder, and enabled.
-    kiosk.autostart ? `Démarrage : ${kiosk.autostart}` : null,
-    kiosk.autoLogon ? `Ouverture de session automatique : ${kiosk.autoLogon}` : "Pas d'ouverture de session automatique configurée",
-  ].filter(Boolean).join("\n");
-  return check(errors.length === 0, errors.length ? "Mode kiosque : erreur" : "Mode kiosque", title);
-}
-
-// Apps and programs removed from booths at power-on (agent >= 1.25.0). Shown
-// even when all went well: a booth never cleaned (no kiosk type) and a clean
-// booth must not look the same (both showed nothing).
-function cleanupCheck(cleanup) {
-  if (!cleanup) return null;
-  const removed = asList(cleanup.removed);
-  const errors = asList(cleanup.errors);
-  const title = [
-    `Vérifié le ${formatDate(cleanup.at)}`,
-    removed.length ? `Retiré : ${removed.join(", ")}` : "Rien à retirer",
-    ...errors.map((error) => `ERREUR ${error}`),
-  ].join("\n");
-  const text = errors.length ? `Nettoyage : ${errors.length} erreur${errors.length > 1 ? "s" : ""}`
-    : removed.length ? `Nettoyage (${removed.length} retiré${removed.length > 1 ? "s" : ""})` : "Nettoyage";
-  return check(errors.length === 0, text, title);
 }
 
 // Programs the agent installs on booths when missing (agent >= 1.24.0).
@@ -820,15 +769,11 @@ function programsCell(s) {
     ...softwareChecks(s.software),
     check(Boolean(s.agentVersion), `Agent ${s.agentVersion || "?"}`),
     fontsCheck(s.fonts, s.templateFonts),
-    ...firewallChecks(s.firewall),
-    ...driverChecks(s.drivers),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
     displaysCheck(s.displays),
     videoCheck(s.startScreenVideo, s.software),
     eventSettingsCheck(s.eventSettings),
     stickerPacksCheck(s.stickerPacks),
-    kioskCheck(s.kiosk),
-    cleanupCheck(s.cleanup),
     ...installChecks(s.installs),
     chromeCheck(s.chromeUpdate),
     autoLogonCheck(s.autoLogon),
@@ -958,6 +903,7 @@ function boothRow(booth) {
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
       printersCell(booth.boothId, s.printers),
+      el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers)),
       s.stripPrinter ? el("ul", { class: "checks" }, stripPrinterCheck(s.stripPrinter)) : null),
     el("td", {}, programsCell(s)),
     el("td", {}, forget),
