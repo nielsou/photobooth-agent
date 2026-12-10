@@ -194,10 +194,14 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Stickers : 1 introuvable", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran"]) {
+const late = [];
+const collect = (node) => { if (node?.className === "late") late.push(flatten(node)); for (const child of node?.children || []) collect(child); };
+collect(document.getElementById("booths"));
+if (!late.includes("Stickers")) throw new Error(`stickers not in orange: ${late}`);
+for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 

@@ -427,17 +427,21 @@ function check(ok, text, title, ...extra) {
 // Several checks on one line: the ones that are fine share it, named one after
 // the other; each of the others keeps a line of its own, saying what is wrong.
 // A part is { ok, name, text, title, badge }: `badge` turns the line orange. A
+// part that is fine but for a detail (`late`) has its name in orange. A
 // part given as a plain name is one the booth has not reported (agent just
 // started, or too old): said so, or a green line would hide it.
 function groupChecks(...parts) {
   const all = parts.filter((p) => p && typeof p !== "string");
   const silent = parts.filter((p) => typeof p === "string");
   const good = all.filter((p) => p.ok === true);
-  const names = good.map((p) => p.name);
   const join = (list) => list.length > 1 ? `${list.slice(0, -1).join(", ")} & ${list.at(-1)}` : list[0];
+  const names = el("span", {}, ...good.flatMap((p, i) => [
+    i === 0 ? null : i === good.length - 1 ? " & " : ", ",
+    p.late ? el("span", { class: "late" }, p.name) : p.name,
+  ]));
   const badges = good.map((p) => p.badge).filter(Boolean);
   return [
-    ...(good.length ? [check(badges.length ? "warn" : true, join(names), good.map((p) => p.title).filter(Boolean).join("\n\n"), ...badges)] : []),
+    ...(good.length ? [check(badges.length || good.some((p) => p.late) ? "warn" : true, names, good.map((p) => p.title).filter(Boolean).join("\n\n"), ...badges)] : []),
     ...all.filter((p) => p.ok !== true).map((p) => check(p.ok, p.text, p.title)),
     ...(silent.length ? [check(null, `${join(silent)} : pas d'info`, "La borne ne l'a pas encore dit : son agent vient de démarrer, ou sa version est trop ancienne")] : []),
   ];
@@ -822,13 +826,13 @@ function stickerPacksCheck(packs) {
     ...held.map((h) => `Pack sur la borne : ${h.replace(/ (\d+)$/, " ($1 stickers)")}`),
     `${Number(packs.filled) || 0} sticker(s) servi(s) depuis le démarrage de l'agent`,
     ...(missing.length ? [`Introuvables sur la borne (${missing.length}) : ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`] : []),
+    ...(missing.length && asList(packs.missingIn).length ? [`Event : ${packs.missingIn.join(", ")}`] : []),
     ...failed.map((f) => `ERREUR ${f.pack || f.file} : ${f.error}`),
   ].join("\n");
 
   if (failed.length) return { ok: false, text: `Stickers : ${failed.length} pack${failed.length > 1 ? "s" : ""} en échec`, title };
   if (held.length === 0) return { ok: null, text: "Stickers : aucun pack", title };
-  if (missing.length) return { ok: false, text: `Stickers : ${missing.length} introuvable${missing.length > 1 ? "s" : ""}`, title };
-  return { ok: true, name: "Stickers", title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
+  return { ok: true, name: "Stickers", late: missing.length > 0, title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
 }
 
 function programsCell(s, type) {

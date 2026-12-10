@@ -379,7 +379,14 @@ the instruction: a
 name a local pack holds is served from the booth, a name no pack holds is left alone
 for the booth software to download from the cloud as before. Stickers made for one
 client therefore need no special case -- they are simply the names no pack has. A
-sticker found neither way is listed in red on the dashboard.
+sticker found neither way turns "Stickers" orange on the dashboard (the tooltip names the
+sticker and the event).
+
+Such a sticker never comes back on an event that is over, so that event is taken off the
+booth (agent >= 1.66.0, `Remove-OldEvents`): 7 days after the date in its name, its
+settings and assets are moved to `removed-events` in the agent folder. Only
+while the booth software is closed (so usually at the next power-on), never the event it
+last opened, and never the photos.
 
 The files have to be in the event's own folder, not in a shared one: the booth
 software drops from the list every sticker it does not find there, without saying so,

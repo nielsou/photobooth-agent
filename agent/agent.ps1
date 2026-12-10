@@ -2275,8 +2275,9 @@ $StickerPacksHeld = @()
 $StickerPacksErrors = @()
 # Events already filled, by folder, as "<lcfg ticks>/<files in the folder>".
 $StickersSeen = @{}
-# Stickers found nowhere, by the same folders.
+# Stickers found nowhere, by the same folders, and whose event it is.
 $StickersMissing = @{}
+$StickersEvent = @{}
 $StickersFilled = 0
 # Set when an event file appears or changes (Set-EventSettings): the event is
 # filled there and then, once, without looking at the folders in between.
@@ -2430,6 +2431,7 @@ function Set-EventStickers {
             }
 
             $Current[$Folder] = $Missing
+            $script:StickersEvent[$Folder] = [PSCustomObject]@{ name = "$($Event.Name)"; file = $File.FullName }
             $script:StickersSeen[$Folder] = "$($File.LastWriteTimeUtc.Ticks)/$(@(Get-ChildItem -Path $Folder -File -ErrorAction SilentlyContinue).Count)"
         }
         catch {
@@ -2440,6 +2442,13 @@ function Set-EventStickers {
 
     $script:StickersMissing = $Current
 
+    # The events with a hole in their gallery; those that are over are taken
+    # off the booth when its software is closed (Remove-OldEvents).
+    $Holes = @($Current.Keys | Where-Object { @($Current[$_]).Count -gt 0 } | ForEach-Object { $script:StickersEvent[$_] } | Where-Object { $_ })
+    $Old = @($Holes | Where-Object { Test-OldEvent $_.name } | ForEach-Object { $_.file } | Sort-Object)
+    if ($Old.Count -gt 0) { Set-Content -Path $OldEventsFile -Value $Old -Encoding UTF8 }
+    elseif (Test-Path $OldEventsFile) { Remove-Item -Path $OldEventsFile -Force -ErrorAction SilentlyContinue }
+
     $script:StickerPacksStatus = [PSCustomObject]@{
         packs   = @($script:StickerPacksHeld)
         events  = $Events
@@ -2447,8 +2456,86 @@ function Set-EventStickers {
         # Listed by an event, found neither in its folder nor in a pack: an
         # empty cell in the gallery the guests see.
         missing = @($Current.Values | ForEach-Object { $_ } | Where-Object { $_ } | Sort-Object -Unique)
+        missingIn = @($Holes | ForEach-Object { $_.name } | Sort-Object)
         failed  = @($Errors)
     }
+}
+
+# --------------------------------------------------
+# PAST EVENTS WITH MISSING STICKERS
+# --------------------------------------------------
+
+# A sticker an old event lost will never come back (its files left the account
+# with it) and the booth reported it for ever. Once the event is over, it is
+# taken off the booth: its settings and assets go to "removed-events", the
+# photos stay where they are. Only files are moved, and only while the booth
+# software is closed, so it is found at one power-on and done at the next:
+# what there is to remove is written down (one settings file per line).
+$OldEventsFile = "$AgentDir\old-events.txt"
+# The name carries the first day of the event; some last several.
+$OldEventDays = 7
+
+function Test-OldEvent {
+    param([string]$Name)
+
+    if ($Name -notmatch '^(\d{4})_(\d{2})_(\d{2})_') { return $false }
+    try { $Date = Get-Date -Year $Matches[1] -Month $Matches[2] -Day $Matches[3] } catch { return $false }
+    return $Date.Date -lt (Get-Date).Date.AddDays(-$OldEventDays)
+}
+
+# The event the booth software last opened (its id), or null.
+function Get-CurrentEventId {
+    param([string]$DataDir)
+
+    foreach ($Log in Get-ChildItem -Path "$DataDir\Logs\dslrbooth*.log*" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending) {
+        try {
+            $Stream = [IO.File]::Open($Log.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try { $Text = (New-Object IO.StreamReader($Stream)).ReadToEnd() } finally { $Stream.Dispose() }
+            $Found = [regex]::Matches($Text, 'Current event will be set to (\S+)')
+            if ($Found.Count -gt 0) { return $Found[$Found.Count - 1].Groups[1].Value }
+        }
+        catch { }
+    }
+    return $null
+}
+
+function Remove-OldEvents {
+
+    if (-not (Test-Path $OldEventsFile)) { return }
+    if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(dslrBooth|LumaBooth)' }) { return }
+
+    $Listed = @(Get-Content -Path $OldEventsFile -Encoding UTF8)
+
+    # Only a file that is one of the booth's events today can be moved.
+    foreach ($File in @(Get-EventSettingsFiles | Where-Object { $Listed -contains $_.FullName })) {
+        try {
+            $Id = [IO.Path]::GetFileNameWithoutExtension($File.Name)
+            $DataDir = $File.Directory.Parent.FullName
+            $Name = "$(([IO.File]::ReadAllText($File.FullName) | ConvertFrom-Json).Name)"
+            if (-not (Test-OldEvent $Name)) { continue }
+
+            if ((Get-CurrentEventId $DataDir) -eq $Id) {
+                Write-Log "Past event $Name kept: it is the one the booth software last opened"
+                continue
+            }
+
+            $Backup = "$AgentDir\removed-events\$($Name -replace '[^\w-]', '_') $Id"
+            New-Item -ItemType Directory -Path $Backup -Force | Out-Null
+            # With the copy the booth software keeps of it (.lcfg.backup).
+            foreach ($Part in @($File.FullName, "$($File.FullName).backup") | Where-Object { Test-Path -LiteralPath $_ }) {
+                Move-Item -LiteralPath $Part -Destination "$Backup\$([IO.Path]::GetFileName($Part))" -Force -ErrorAction Stop
+            }
+
+            $Assets = "$DataDir\EventAssets\$Id"
+            if (Test-Path -LiteralPath $Assets) { Move-Item -LiteralPath $Assets -Destination "$Backup\EventAssets" -Force -ErrorAction Stop }
+            Write-Log "Past event $Name removed (stickers missing), kept in $Backup"
+        }
+        catch {
+            Write-Log "Past event error ($($File.Name)): $($_.Exception.Message)"
+        }
+    }
+
+    Remove-Item -Path $OldEventsFile -Force -ErrorAction SilentlyContinue
 }
 
 # --------------------------------------------------
@@ -4242,6 +4329,9 @@ if (-not $LogonWatchSince -and -not $UnattendedLogon) {
     try { Test-BootDesktop } catch { Write-Log "Sign-in check error: $($_.Exception.Message)" }
 }
 
+# First thing: the booth software has usually not been opened yet.
+try { Remove-OldEvents } catch { Write-Log "Past events error: $($_.Exception.Message)" }
+
 Restore-SetupStatus
 Read-RenameFile
 try { Repair-AutoLogon } catch { Write-Log "Automatic sign-in repair error: $($_.Exception.Message)" }
@@ -4526,6 +4616,9 @@ while ($true) {
         try { Set-EventStickers }
         catch { Write-Log "Stickers error: $($_.Exception.Message)" }
     }
+
+    try { Remove-OldEvents }
+    catch { Write-Log "Past events error: $($_.Exception.Message)" }
 
     try { Step-ChromeUpdate; Step-ChromeRepair }
     catch { Write-Log "Chrome update error: $($_.Exception.Message)" }
