@@ -348,22 +348,20 @@ dashboard no longer lists.
 An event lists its stickers in its `.lcfg` as bare file names
 (`DigitalPropsAssetIds`, with `DigitalPropsStyle` at `Custom`) and the booth
 software downloads each one into `AppData\Roaming\dslrBooth\EventAssets\<event
-id>\`, next to the event settings. It never reuses what it already has: measured on
-A7 on 2026-12-10, the same Christmas pack of 80 files came down once per event for
-eight events in a row, about a minute each, 39 MB on disk for 4.9 MB of distinct
-files -- and the same 80 files are uploaded again every time an event is created,
-which is what makes the creation slow.
+id>\`, next to the event settings. Each event has its own
+copy: on A7 on 2026-12-10, eight events each brought the same 80 Christmas files,
+about a minute each, 39 MB on disk for 4.9 MB of distinct files -- and they are
+uploaded again every time an event is created, which is what makes the creation slow.
 
-So the agent fills each event's folder from the packs it holds: at setup, then
-once a minute with the heartbeat, which is when an event that has just been
-downloaded is picked up. Putting files in place is an install, like the welcome
-video, not a patrol: the event settings' five-second pass is not used for it, and
-an event already filled costs one folder listing. The event's own list is the
-instruction: a
+So the agent fills each event's folder from the packs it holds, once, when the
+event arrives on the booth (the heartbeat checks again, for a file that was locked).
+Names are unique across packs -- the pack's name comes first, `01-janvier-prop-01.png`
+-- because every monthly pack calls its files `prop-01.png`. The event's own list is
+the instruction: a
 name a local pack holds is served from the booth, a name no pack holds is left alone
 for the booth software to download from the cloud as before. Stickers made for one
-client therefore need no special case -- they are simply the names no pack has, and
-the dashboard lists them ("Hors packs").
+client therefore need no special case -- they are simply the names no pack has. A
+sticker found neither way is listed in red on the dashboard.
 
 The files have to be in the event's own folder, not in a shared one: the booth
 software drops from the list every sticker it does not find there, without saying so,

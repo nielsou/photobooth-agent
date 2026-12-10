@@ -2226,6 +2226,7 @@ function Set-EventSettings {
             # The size and date as they are now, written file included.
             $Written = Get-Item -Path $File.FullName -ErrorAction Stop
             $script:BoothSettingsSeen[$File.FullName] = "$($Written.Length)/$($Written.LastWriteTimeUtc.Ticks)"
+            $script:StickersDue = $true
             $Ok++
         }
         catch {
@@ -2258,7 +2259,7 @@ function Set-EventSettings {
 #
 # So the packs used all year are kept here instead, downloaded once per booth
 # with the rest of the setup, and the agent puts the files an event asks for
-# into that event's own folder, once a minute with the heartbeat. Only
+# into that event's own folder, once, when the event arrives. Only
 # the stickers made for one client still travel with it. The event's own list
 # is the instruction: a name a local pack holds is served from here, a name no
 # pack holds is left alone for the booth software to download as before. The
@@ -2274,7 +2275,12 @@ $StickerPacksHeld = @()
 $StickerPacksErrors = @()
 # Events already filled, by folder, as "<lcfg ticks>/<files in the folder>".
 $StickersSeen = @{}
+# Stickers found nowhere, by the same folders.
+$StickersMissing = @{}
 $StickersFilled = 0
+# Set when an event file appears or changes (Set-EventSettings): the event is
+# filled there and then, once, without looking at the folders in between.
+$StickersDue = $false
 
 function Install-StickerPacks {
 
@@ -2283,6 +2289,7 @@ function Install-StickerPacks {
     $Files = @{}
     $Held = @()
     $Errors = @()
+    $Unreachable = $false
 
     foreach ($Pack in $Wanted) {
 
@@ -2295,7 +2302,8 @@ function Install-StickerPacks {
             if (-not $ZipOk) {
                 New-Item -ItemType Directory -Path $Root -Force | Out-Null
                 Write-Log "Sticker pack $($Pack.name): downloading"
-                Invoke-WebRequest -Uri $Pack.url -OutFile "$Zip.new" -TimeoutSec 600 -UseBasicParsing -ErrorAction Stop
+                try { Invoke-WebRequest -Uri $Pack.url -OutFile "$Zip.new" -TimeoutSec 600 -UseBasicParsing -ErrorAction Stop }
+                catch { $Unreachable = $true; throw }
 
                 # A pack replaced on the Drive is refused, like the drivers and
                 # the welcome video: these files end up on the booths.
@@ -2310,7 +2318,11 @@ function Install-StickerPacks {
             }
 
             if (-not (Test-Path $Folder)) {
-                Expand-Archive -Path $Zip -DestinationPath $Folder -Force -ErrorAction Stop
+                # Unpacked aside, then renamed: a booth switched off halfway
+                # would otherwise keep an incomplete pack for good.
+                Remove-Item -Path "$Folder.new" -Recurse -Force -ErrorAction SilentlyContinue
+                Expand-Archive -Path $Zip -DestinationPath "$Folder.new" -Force -ErrorAction Stop
+                Move-Item -Path "$Folder.new" -Destination $Folder -ErrorAction Stop
                 Write-Log "Sticker pack $($Pack.name): unpacked"
             }
 
@@ -2352,17 +2364,21 @@ function Install-StickerPacks {
     # Events are filled again: a pack that has just arrived has files to place
     # in events the agent had already looked at.
     $script:StickersSeen = @{}
+
+    # Like the drivers: an unreachable Drive is tried again with the setup, a
+    # pack that was refused is not (it would be downloaded every five minutes).
+    if ($Unreachable) { throw "some packs could not be downloaded" }
 }
 
 function Set-EventStickers {
 
-    if ($script:StickerFiles.Count -eq 0 -and $script:StickerPacksHeld.Count -eq 0) {
+    if ($script:StickerPacks.Count -eq 0) {
         $script:StickerPacksStatus = $null
         return
     }
 
     $Events = 0
-    $Missing = @()
+    $Current = @{}
     # A pack that failed to arrive is reported with the events, so one card
     # tells the whole story.
     $Errors = @($script:StickerPacksErrors)
@@ -2375,6 +2391,7 @@ function Set-EventStickers {
 
         if ($script:StickersSeen[$Folder] -eq $Stamp) {
             $Events++
+            $Current[$Folder] = @($script:StickersMissing[$Folder] | Where-Object { $_ })
             continue
         }
 
@@ -2391,12 +2408,13 @@ function Set-EventStickers {
             }
 
             $Placed = @()
+            $Missing = @()
 
             foreach ($Name in $Names) {
                 if (Test-Path -LiteralPath (Join-Path $Folder $Name)) { continue }
 
                 if (-not $script:StickerFiles.ContainsKey($Name)) {
-                    # Made for this client: the booth software downloads it.
+                    # Made for this client and not downloaded.
                     $Missing += $Name
                     continue
                 }
@@ -2411,6 +2429,7 @@ function Set-EventStickers {
                 Write-Log "Stickers ($($Event.Name)): $($Placed.Count) file(s) served from the packs"
             }
 
+            $Current[$Folder] = $Missing
             $script:StickersSeen[$Folder] = "$($File.LastWriteTimeUtc.Ticks)/$(@(Get-ChildItem -Path $Folder -File -ErrorAction SilentlyContinue).Count)"
         }
         catch {
@@ -2419,13 +2438,15 @@ function Set-EventStickers {
         }
     }
 
+    $script:StickersMissing = $Current
+
     $script:StickerPacksStatus = [PSCustomObject]@{
         packs   = @($script:StickerPacksHeld)
         events  = $Events
         filled  = $script:StickersFilled
-        # Names no pack holds: the stickers made for one client, and the sign
-        # that a pack was renamed behind the agent's back.
-        missing = @($Missing | Sort-Object -Unique)
+        # Listed by an event, found neither in its folder nor in a pack: an
+        # empty cell in the gallery the guests see.
+        missing = @($Current.Values | ForEach-Object { $_ } | Where-Object { $_ } | Sort-Object -Unique)
         failed  = @($Errors)
     }
 }
@@ -4335,12 +4356,9 @@ while ($true) {
         }
     }
 
-    # Events that have arrived since the last beat are filled from the packs.
-    # Once a minute, not in the five-second pass next to the event settings:
-    # putting files in place is an install, like the welcome video, and an
-    # event the booth has just downloaded is not opened in the same second.
-    # Events already filled cost one folder listing each (see $StickersSeen).
-    if ($SetupDone.stickers) {
+    # Events are filled when they arrive (see $StickersDue); this is the safety
+    # net, for a file that was locked then or deleted since.
+    if ($SetupDone.config) {
         try { Set-EventStickers }
         catch { Write-Log "Stickers error: $($_.Exception.Message)" }
     }
@@ -4411,6 +4429,14 @@ while ($true) {
             $NextSettingsCheck = (Get-Date).AddSeconds($SettingsCheckInterval)
             try { Set-EventSettings }
             catch { Write-Log "Event settings error: $($_.Exception.Message)" }
+
+            # Only when an event has just arrived: the team opens it within
+            # seconds, and a sticker not there yet is an empty cell.
+            if ($StickersDue) {
+                $StickersDue = $false
+                try { Set-EventStickers }
+                catch { Write-Log "Stickers error: $($_.Exception.Message)" }
+            }
         }
 
         if ((Get-Date) -ge $NextUpdateCheck -and (Get-Date) -lt $NextHeartbeat) {

@@ -791,9 +791,8 @@ function eventSettingsCheck(settings) {
 }
 
 // The sticker packs the booth keeps, so that an event does not carry them
-// (agent >= 1.62.0). "manquants" are the names no local pack holds: the
-// stickers made for one client, which the booth software downloads as before,
-// and the sign that a pack was renamed behind the agent's back.
+// (agent >= 1.62.0). "missing" are the stickers an event lists
+// that are neither in its folder nor in a pack: empty cells for the guests.
 function stickerPacksCheck(packs) {
   if (!packs) return null;
 
@@ -804,7 +803,7 @@ function stickerPacksCheck(packs) {
   const title = [
     ...held.map((h) => `Pack sur la borne : ${h.replace(/ (\d+)$/, " ($1 stickers)")}`),
     `${Number(packs.filled) || 0} sticker(s) servi(s) depuis le démarrage de l'agent`,
-    ...(missing.length ? [`Hors packs (${missing.length}) : ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`] : []),
+    ...(missing.length ? [`Introuvables sur la borne (${missing.length}) : ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? "…" : ""}`] : []),
     ...failed.map((f) => `ERREUR ${f.pack || f.file} : ${f.error}`),
   ].join("\n");
 
@@ -812,6 +811,7 @@ function stickerPacksCheck(packs) {
 
   if (failed.length) return check(false, `${label} : ${failed.length} en échec`, title);
   if (held.length === 0) return check(null, "Aucun pack de stickers", title);
+  if (missing.length) return check(false, `${label} : ${missing.length} sticker(s) introuvable(s)`, title);
   return check(true, `${label} sur ${events} event${events > 1 ? "s" : ""}`, title);
 }
 
