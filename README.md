@@ -354,8 +354,12 @@ eight events in a row, about a minute each, 39 MB on disk for 4.9 MB of distinct
 files -- and the same 80 files are uploaded again every time an event is created,
 which is what makes the creation slow.
 
-So the agent fills each event's folder from the packs it holds, in the same
-five-second pass as the event settings. The event's own list is the instruction: a
+So the agent fills each event's folder from the packs it holds: at setup, then
+once a minute with the heartbeat, which is when an event that has just been
+downloaded is picked up. Putting files in place is an install, like the welcome
+video, not a patrol: the event settings' five-second pass is not used for it, and
+an event already filled costs one folder listing. The event's own list is the
+instruction: a
 name a local pack holds is served from the booth, a name no pack holds is left alone
 for the booth software to download from the cloud as before. Stickers made for one
 client therefore need no special case -- they are simply the names no pack has, and

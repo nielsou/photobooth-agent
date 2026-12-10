@@ -2256,8 +2256,9 @@ function Set-EventSettings {
 # event for eight events in a row on A7 (measured 2026-12-10, about a minute
 # each), and it is uploaded again every time an event is created.
 #
-# So the packs used all year are kept here instead, once per booth, and the
-# agent puts the files an event asks for into that event's own folder. Only
+# So the packs used all year are kept here instead, downloaded once per booth
+# with the rest of the setup, and the agent puts the files an event asks for
+# into that event's own folder, once a minute with the heartbeat. Only
 # the stickers made for one client still travel with it. The event's own list
 # is the instruction: a name a local pack holds is served from here, a name no
 # pack holds is left alone for the booth software to download as before. The
@@ -4205,7 +4206,7 @@ while ($true) {
         # Tens of megabytes, once per booth: downloaded here, not in the
         # five-second loop that places the files.
         if ($SetupDone.config -and -not $SetupDone.stickers) {
-            try { Install-StickerPacks; $SetupDone.stickers = $true }
+            try { Install-StickerPacks; Set-EventStickers; $SetupDone.stickers = $true }
             catch { Write-Log "Sticker packs error: $($_.Exception.Message)" }
         }
 
@@ -4334,6 +4335,16 @@ while ($true) {
         }
     }
 
+    # Events that have arrived since the last beat are filled from the packs.
+    # Once a minute, not in the five-second pass next to the event settings:
+    # putting files in place is an install, like the welcome video, and an
+    # event the booth has just downloaded is not opened in the same second.
+    # Events already filled cost one folder listing each (see $StickersSeen).
+    if ($SetupDone.stickers) {
+        try { Set-EventStickers }
+        catch { Write-Log "Stickers error: $($_.Exception.Message)" }
+    }
+
     # Printer plugged in before its driver was installed: queue repaired (see
     # Repair-PrinterQueues), at most every 15 minutes.
     if ($SetupDone.drivers -and $Status -and (Get-Date) -ge $NextPrinterRepair) {
@@ -4400,9 +4411,6 @@ while ($true) {
             $NextSettingsCheck = (Get-Date).AddSeconds($SettingsCheckInterval)
             try { Set-EventSettings }
             catch { Write-Log "Event settings error: $($_.Exception.Message)" }
-
-            try { Set-EventStickers }
-            catch { Write-Log "Stickers error: $($_.Exception.Message)" }
         }
 
         if ((Get-Date) -ge $NextUpdateCheck -and (Get-Date) -lt $NextHeartbeat) {
