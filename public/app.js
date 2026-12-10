@@ -291,9 +291,10 @@ Ce choix ne pourra plus être modifié dans le dashboard.`)) {
 // Arduino boards seen as USB serial ports (agent >= 1.13.0). The COM number
 // matters to the booth software; without its driver a board has no COM port.
 // Smart Flash (Arduino) column. A plugged board says how the lights work:
-// "Modulable" (Smart Flash on) or "Fixe" (always 100 %), as written in the
-// booth's script when known; a wrong lights script turns it red.
-function arduinoCell(boards, lights, smartFlash) {
+// The range the lights go through, MIN → MAX, or "Fixe" (always 100 %), as
+// written in the booth's lights script. Not reported yet (agent just started):
+// the range set in the dashboard, grey until the booth confirms it.
+function arduinoCell(boards, lights, smartFlash, settings) {
   if (boards === undefined) return el("span", { class: "hint" }, "?");
 
   const list = asList(boards);
@@ -311,7 +312,8 @@ function arduinoCell(boards, lights, smartFlash) {
       : scriptError ? ["Erreur de script", "bad"]
       : lightsFixed(lights, smartFlash) ? ["Fixe", "ok"]
       : Number.isInteger(lights?.min) && Number.isInteger(lights?.max) ? [`${lights.min} → ${lights.max}`, "ok"]
-      : ["Modulable", "ok"];
+      : settings ? [`${settings.min} → ${settings.max}`, "muted"]
+      : ["…", "muted"];
     return el("li", { title: `${board.name || "?"} (${board.usbId || "?"})` },
       badge(label, kind),
       el("span", {}, board.com || board.name || "?"),
@@ -925,7 +927,7 @@ function boothRow(booth) {
     el("td", { class: "nowrap", title: formatDate(booth.receivedAt) },
       state,
       el("div", { class: "hint" }, formatAge(booth.ageSeconds))),
-    el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash), lightsNote(s.lights, s.arduino)),
+    el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings), lightsNote(s.lights, s.arduino)),
     el("td", {}, cameraCell(s.camera)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
