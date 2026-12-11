@@ -8,8 +8,8 @@ import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnp
 // Windows computer name: 1 to 15 letters, digits or hyphens, not only digits.
 const COMPUTER_NAME_PATTERN = /^(?=.*[A-Z-])[A-Z0-9-]{1,15}$/;
 
-// The agent posts every 30 s; a booth is offline after 3 missed heartbeats.
-const OFFLINE_AFTER_SECONDS = 180;
+// The agent posts at least every 5 min, and tries again every minute when that fails.
+const OFFLINE_AFTER_SECONDS = 480;
 
 // Booths online first, by name ("SIGNATURE-4" before "SIGNATURE-10"); then the
 // offline ones, the last seen first and those never seen at the end.
@@ -102,7 +102,7 @@ export async function DELETE(request) {
 // Authorization: Bearer <DASHBOARD_TOKEN>
 // Assigns a type to a booth that has none. Once set, it cannot be changed
 // from the dashboard (fix mistakes directly in Redis). Smart Flash can be
-// turned on and off any time (the booth applies it within about 1 min).
+// turned on and off any time (the booth applies it within about 5 min).
 export async function PATCH(request) {
   const boothId = new URL(request.url).searchParams.get("id") || "";
 

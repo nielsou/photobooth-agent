@@ -253,7 +253,9 @@ const shown = (record) => record.segments.map(([a, b, kind]) => `${(a - s0) / 60
 same(shown(follow([0, null, 0], [1, null, 0], [5, null, 0])), "0-5", "heartbeats in a row");
 same(shown(follow([0, null, 0], [60, null, 0])), "0-0 60-60", "off in between");
 same(shown(follow([0, -20, 0], [60, -20, 0])), "-20-0 0-60* 60-60", "on without internet");
-same(shown(follow([0, -20, 0], [60, 50, 0])), "-20-0 50-60* 60-60", "off, then on without internet");
+same(shown(follow([0, -20, 0], [60, 45, 0])), "-20-0 45-60* 60-60", "off, then on without internet");
+same(shown(follow([0, null, 0], [5, null, 0], [10, null, 0])), "0-10", "a heartbeat every 5 min");
+same(shown(follow([0, null, 0], [10, null, 0])), "0-10", "a heartbeat missed");
 same(shown(follow([0, -20, 0], [60, 58, 0])), "-20-0 60-60", "off, then on");
 same(shown(follow([0, -20, 0, 3600000], [60, -20, 0, 3600000])), "-20-0 0-60* 60-60", "booth clock one hour ahead");
 const since = (record) => record.printer && `${record.printer.code} ${record.printer.since}${record.printer.atLeast ? "+" : ""}`;

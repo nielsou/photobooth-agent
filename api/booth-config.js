@@ -7,8 +7,10 @@ import { DNP_CODES, PRINTER_ALERTS, PRINTER_DRIVERS, DEVICE_DRIVERS, START_SCREE
 
 // GET /api/booth-config?id=<boothId>
 // Authorization: Bearer <DASHBOARD_TOKEN>
-// Fetched by the agent about once an hour; answers 304 when unchanged
-// (If-None-Match) so the booths' SIM data is spared.
+// Fetched by the agent when the answer to its heartbeat says it may have
+// changed (every minute before 1.67.0); answers 304 when unchanged
+// (If-None-Match) so the booths' SIM data is spared. Anything new read from the
+// storage here goes in getConfigInputs (lib/store.js) too.
 export async function GET(request) {
   const boothId = new URL(request.url).searchParams.get("id") || "";
 

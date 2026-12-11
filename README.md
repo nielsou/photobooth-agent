@@ -4,9 +4,9 @@ Windows agent that monitors each photobooth, plus a Vercel API and dashboard tha
 show the latest status of every booth.
 
 ```
-booth (agent.ps1, every 60 s)
-  ├─ writes C:\ProgramData\PhotoboothAgent\status.json
-  └─ POST /api/heartbeat ──► Vercel ──► Redis (latest status per booth)
+booth (agent.ps1)
+  ├─ every 60 s: writes C:\ProgramData\PhotoboothAgent\status.json
+  └─ on a change, or every 5 min: POST /api/heartbeat ──► Vercel ──► Redis (latest status per booth)
                                           ▲
 dashboard (public/) ── GET /api/booths ───┘
 ```
@@ -19,7 +19,7 @@ environment variables and, on each booth, in `C:\ProgramData\PhotoboothAgent\con
 
 | Path | Role |
 | --- | --- |
-| `agent/agent.ps1` | Windows agent, runs as SYSTEM at startup, heartbeat every 60 s |
+| `agent/agent.ps1` | Windows agent, runs as SYSTEM at startup, checks itself every 60 s, heartbeat on a change or every 5 min |
 | `installer/install.ps1` | Installs/updates the agent, writes `config.json`, creates the startup task |
 | `VERSION` | Agent version downloaded by the installer |
 | `api/heartbeat.js` | `POST` — receives a booth's `status.json`; `GET` — checks a code (auth: `DASHBOARD_TOKEN`) |
@@ -28,8 +28,16 @@ environment variables and, on each booth, in `C:\ProgramData\PhotoboothAgent\con
 | `lib/` | Shared code for the API (auth, Redis storage) |
 | `public/` | Static dashboard |
 
-The booth ID is `$env:COMPUTERNAME`. A booth is shown offline after 180 s
-(3 missed heartbeats).
+The booth ID is `$env:COMPUTERNAME`. A booth is shown offline after 8 min.
+
+What the booths send is kept low on purpose, the Vercel plan being limited in computing
+time (agent >= 1.67.0). A booth looks at itself every minute but reports only when
+something the team must know changes (`Get-StatusSignature`: a printer error, the camera,
+LumaBooth closed, the lights...), every 5 min otherwise, and every minute around a problem
+so that the alerts go out on time (`Test-ReportDue`). Prints left and print jobs follow
+with the next report. The answer to a heartbeat says which commit is deployed and whether
+the booth's configuration may have changed, so it no longer asks for either. A setting
+changed in the dashboard therefore reaches the booth within about 5 min.
 
 ## Vercel setup (once)
 
@@ -79,7 +87,7 @@ to the procedure video). "OK" hides it for `snoozeMinutes`; it disappears once
 the printer is fine again. The agent (SYSTEM) creates the task and downloads
 `popup.ps1` itself when they are missing, and restarts the helper if needed.
 Texts, link and snooze live in `api/booth-config.js`
-per booth type (only Signature for now); the agent fetches them hourly (ETag/304).
+per booth type (only Signature for now); the agent fetches them when they change.
 
 Low paper (agent >= 1.44.0, alert `paperLow` with `whenLow: 9`): from 9 prints
 left down to 1, with no printer error, no popup opens; the bottom-right badge
@@ -93,7 +101,7 @@ paper popup opens in full; any printer error takes precedence.
 ### History: when a booth was on
 
 `lib/history.js`, fed by every heartbeat and kept 90 days (hash `photobooth:history`),
-shown in the dashboard's Historique tab (`/api/history`). A silence longer than 5 min is
+shown in the dashboard's Historique tab (`/api/history`). A silence longer than 10 min is
 either "off" or "on without internet": LumaBooth starts with the PC, so if the one
 running after the silence was already running before it, the PC never stopped. (A booth
 whose LumaBooth was restarted during an internet outage therefore shows as off.)
@@ -170,7 +178,8 @@ push access restricted.
 ## Checks
 
 Before pushing a dashboard change: `node scripts/check-dashboard.mjs` (renders the whole
-dashboard in a fake DOM with realistic data and fails on any runtime error).
+dashboard in a fake DOM with realistic data and fails on any runtime error). Before
+changing when the agent reports: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-agent.ps1`.
 
 ## API
 
@@ -186,7 +195,7 @@ Content-Type: application/json
 GET /api/booths
 Authorization: Bearer <DASHBOARD_TOKEN>
 
-{ "serverTime": "...", "offlineAfterSeconds": 90,
+{ "serverTime": "...", "offlineAfterSeconds": 480,
   "booths": [ { "boothId": "BOOTH-01", "receivedAt": "...", "ageSeconds": 12, "online": true, "status": { ... } } ] }
 ```
 
@@ -418,8 +427,8 @@ agent writes it there with the booth's actual Arduino COM port, the Smart Flash
 setting (on/off switch per booth, in the "Smart Flash" column and the Configuration
 tab) and the booth's MIN / MAX brightness when set in the Configuration tab's "Smart
 Flash" card, which also shows the values the booth reads in its script. The agent
-checks the booth config every minute (304 when unchanged), so a switch applies within
-about 1 min. At every heartbeat it reads the file back and rewrites it if it differs
+learns of a change with the answer to its heartbeat, so a switch applies within
+about 5 min. Every minute it reads the file back and rewrites it if it differs
 (edited, deleted, Arduino on another port); the column shows "Script OK" or "Erreur de
 script". `DEVICE_DRIVERS` installs the CH341 USB-serial driver of the Arduino clones
 (WHQL) on every booth when missing.

@@ -1,6 +1,6 @@
 "use strict";
 
-const REFRESH_MS = 30000;
+const REFRESH_MS = 60000;
 const TOKEN_KEY = "photobooth-dashboard-token";
 
 const $ = (id) => document.getElementById(id);
@@ -333,7 +333,7 @@ function arduinoCell(boards, lights, smartFlash, settings) {
 
 // Smart Flash on/off (booth.smartFlash, server side): off, the lights script
 // always sends FIXED_BRIGHTNESS (lights on a generator). Applied by the booth
-// within about 1 min (agent >= 1.28.0).
+// within about 5 min (agent >= 1.28.0).
 function smartFlashSwitch(booth, onDone = refresh) {
   const s = booth.status || {};
   if (!s.lights && asList(s.arduino).length === 0) return null;
@@ -360,7 +360,7 @@ function smartFlashSwitch(booth, onDone = refresh) {
 }
 
 // Script on the booth not yet matching the dashboard (agent applies changes
-// within about a minute). Off: MIN = MAX = 100; on: the saved MIN / MAX.
+// within about 5 min). Off: MIN = MAX = 100; on: the saved MIN / MAX.
 function lightsPending(booth) {
   const lights = (booth.status || {}).lights;
   if (!lights || !Number.isInteger(lights.min)) return false;
@@ -1090,7 +1090,8 @@ async function refresh() {
     showError(error.message);
   }
 
-  if (token) timer = setTimeout(refresh, REFRESH_MS);
+  // Not while nobody is looking: coming back to the tab refreshes it.
+  if (token && document.visibilityState !== "hidden") timer = setTimeout(refresh, REFRESH_MS);
 }
 
 async function forgetBooth(boothId) {
@@ -1282,7 +1283,7 @@ function codesCard(codesSeen, types) {
 
 // Smart Flash settings per booth (Configuration tab): on/off, MIN and MAX
 // brightness. "Dans le script" is what the booth reads in its lights script
-// (agent >= 1.29.0); a change is applied by the booth within about 1 min.
+// (agent >= 1.29.0); a change is applied by the booth within about 5 min.
 const DEFAULT_LIGHTS = { min: 9, max: 80 };
 
 function smartFlashRow(booth) {
@@ -1360,7 +1361,7 @@ function smartFlashCard(booths) {
   return el("article", { class: "config-card" },
     el("h2", {}, "Smart Flash"),
     el("p", { class: "hint" },
-      "Lumières pilotées par la carte Arduino : MIN au repos, montée de MIN à MAX pendant le compte à rebours, MAX pour la photo. Modifie MIN ou MAX puis Enregistrer : le booth réécrit son script en 1 min environ, « Dans le script » montre ce qu'il lit vraiment."),
+      "Lumières pilotées par la carte Arduino : MIN au repos, montée de MIN à MAX pendant le compte à rebours, MAX pour la photo. Modifie MIN ou MAX puis Enregistrer : le booth réécrit son script en 5 min environ, « Dans le script » montre ce qu'il lit vraiment."),
     rows.length === 0 ? el("p", { class: "hint" }, "Aucun booth avec une carte Smart Flash.") : el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {},
@@ -1373,7 +1374,7 @@ function smartFlashCard(booths) {
 }
 
 // Computer names (Configuration tab, agent >= 1.33.0): the booth renames
-// itself within about a minute and Windows uses the new name from its next
+// itself within about 5 min and Windows uses the new name from its next
 // restart (never forced). Its settings then follow it to the new name.
 function renameState(booth) {
   if (!booth.rename) return null;
@@ -1431,7 +1432,7 @@ function renameCard(booths) {
   return el("article", { class: "config-card" },
     el("h2", {}, "Noms des ordinateurs"),
     el("p", { class: "hint" },
-      "Le booth se renomme en 1 min environ ; Windows utilise le nouveau nom à son prochain redémarrage (jamais forcé). Ses réglages (type, Smart Flash, MIN / MAX) suivent automatiquement. Bureau à distance Chrome peut garder l'ancien nom."),
+      "Le booth se renomme en 5 min environ ; Windows utilise le nouveau nom à son prochain redémarrage (jamais forcé). Ses réglages (type, Smart Flash, MIN / MAX) suivent automatiquement. Bureau à distance Chrome peut garder l'ancien nom."),
     rows.length === 0 ? el("p", { class: "hint" }, "Aucun booth.") : el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {}, el("th", {}, "Ordinateur"), el("th", {}, "Nouveau nom"), el("th", {}, ""), el("th", {}, "État"))),

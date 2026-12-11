@@ -9,6 +9,13 @@ $ConfigFile = "$AgentDir\config.json"
 $BoothId = $env:COMPUTERNAME
 $HeartbeatInterval = 60
 
+# The booth checks itself every $HeartbeatInterval, but reports to the dashboard
+# only when something changed, and at least this often (see Test-ReportDue): the
+# hosting is paid by what it computes, and a fleet saying "all is well" every
+# minute was most of it (2026-12-11). Above 5 min, the dashboard's offline and
+# history delays must follow (api/booths.js, lib/history.js).
+$ReportInterval = 300
+
 $Repo = "nielsou/photobooth-agent"
 # Self-update check (seconds); 15 while testing a change on the booths.
 $UpdateCheckInterval = 300
@@ -715,6 +722,79 @@ function Get-AgentConfig {
     return $Config
 }
 
+# Last report that reached the dashboard: when, what it said, and the answer.
+# "sha": the commit to run; "config": changes when the booth config may have.
+$LastReportAt = $null
+$LastReportSignature = $null
+$HeartbeatReply = $null
+$ReportedProblem = ""
+$ProblemChangedAt = $null
+
+# What the dashboard must know at once. Left out, because it moves all the time
+# without anything being wrong: prints left, print jobs, network quality, idle /
+# printing. These follow with the next report.
+function Get-StatusSignature {
+    param($Status)
+
+    $Parts = @(
+        $Status.boothId, $Status.agentVersion, $Status.previousBoothId, $Status.computerNameNext,
+        $Status.internet, $Status.network.type, $Status.spooler, $Status.popupHelper, $Status.printerAlert,
+        $Status.camera.ok, $Status.lights.ok, $Status.lights.com, $Status.lights.smartFlash, $Status.lights.min, $Status.lights.max
+    )
+
+    foreach ($Board in @($Status.arduino | Where-Object { $_ })) {
+        $Parts += "arduino $($Board.com) $($Board.present) $($Board.driverMissing)"
+    }
+
+    foreach ($App in @($Status.software | Where-Object { $_ })) {
+        $Parts += "app $($App.app) $($App.version) $($App.running)"
+    }
+
+    foreach ($Printer in @($Status.printers | Where-Object { $_ })) {
+        $State = @("$($Printer.status)" -split ',\s*' | Where-Object { $_ -notmatch '^(Normal|Printing|Busy|Processing|IoActive|Waiting|WarmingUp|Initializing|PowerSave)?$' } | Sort-Object) -join "+"
+        $Parts += "printer $($Printer.name) $($Printer.connected) $($Printer.workOffline) $State stuck:$([int]$Printer.oldestJobSeconds -gt 120)"
+    }
+
+    foreach ($Device in @($Status.dnpDevices | Where-Object { $_ })) {
+        $Code = if ($null -ne $Device.statusCode -and $Device.statusCode -ge 1000) { $Device.statusCode } else { "ok" }
+        $Parts += "dnp $Code empty:$($Device.mediaRemaining -eq 0)"
+    }
+
+    return ($Parts | ForEach-Object { "$_" }) -join "|"
+}
+
+# Is it time to report? When something changed, when the last attempt failed,
+# every $ReportInterval, and every minute around a problem: the team is told
+# once it has lasted a while, then once it is over (lib/booth-alerts.js, where
+# the longest wait is 10 min, after the 5 min of a power-on).
+function Test-ReportDue {
+    param($Status)
+
+    $Now = Get-Date
+    $Problem = "$($Status.printerAlert)"
+    if ($Problem -eq "paperLow") { $Problem = "" }
+
+    if ($Problem -ne $script:ReportedProblem) {
+        $script:ReportedProblem = $Problem
+        $script:ProblemChangedAt = $Now
+    }
+
+    if (-not $script:LastReportAt -or $script:FailedHeartbeats -gt 0) { return $true }
+
+    # "Less than 0": the clock was set back.
+    $Elapsed = ($Now - $script:LastReportAt).TotalSeconds
+    if ($Elapsed -lt 0 -or $Elapsed -ge ($ReportInterval - 5)) { return $true }
+
+    if ((Get-StatusSignature -Status $Status) -ne $script:LastReportSignature) { return $true }
+
+    if ($script:ProblemChangedAt) {
+        $Watched = if ($Problem) { 20 } else { 4 }
+        if (($Now - $script:ProblemChangedAt).TotalMinutes -lt $Watched) { return $true }
+    }
+
+    return $false
+}
+
 function Send-Heartbeat {
     param([string]$Json)
 
@@ -726,7 +806,7 @@ function Send-Heartbeat {
 
     $Uri = "$($Config.apiUrl.TrimEnd('/'))/api/heartbeat"
 
-    Invoke-RestMethod `
+    $script:HeartbeatReply = Invoke-RestMethod `
         -Uri $Uri `
         -Method Post `
         -Headers @{ Authorization = "Bearer $($Config.agentToken)" } `
@@ -734,7 +814,7 @@ function Send-Heartbeat {
         -Body ([Text.Encoding]::UTF8.GetBytes($Json)) `
         -TimeoutSec 15 `
         -UseBasicParsing `
-        -ErrorAction Stop | Out-Null
+        -ErrorAction Stop
 
     return "sent"
 }
@@ -745,12 +825,14 @@ function Send-Heartbeat {
 
 # The dashboard tells each booth which popups to show when its DNP printer
 # reports a problem (paper end, jam, open cover...; only Signature booths get
-# them). Fetched every hour; the server answers 304 when nothing changed. The
+# them). Fetched when the answer to a heartbeat says it may have changed. The
 # popup itself is shown by popup.ps1 in the user's session, which watches
 # alert.json.
 $AlertFile = "$AgentDir\alert.json"
 $PopupConfigFile = "$AgentDir\popup-config.json"
 $BoothConfigInterval = 3600
+$BoothConfigSeen = $null
+$NextBoothConfigFetch = Get-Date
 $BoothConfigEtag = $null
 $PrinterAlerts = @()
 $DnpCodeLabels = $null
@@ -4146,7 +4228,8 @@ function Set-KioskSettings {
 # SELF-UPDATE
 # --------------------------------------------------
 
-# Every $UpdateCheckInterval seconds, compare VERSION on GitHub main with ours.
+# Every $UpdateCheckInterval seconds, compare VERSION on GitHub main with ours
+# (nothing is sent while the commit named by the last heartbeat is still the same).
 # Files are fetched at the exact commit SHA so VERSION and agent.ps1 always
 # come from the same push (raw.githubusercontent.com caches each URL for ~5 min).
 $LastCheckedSha = $null
@@ -4166,12 +4249,17 @@ $FailedHeartbeats = 0
 
 function Update-Agent {
 
-    # Latest commit of main: from the dashboard (/api/version, the commit it
-    # was deployed from), not limited like the GitHub API (60 requests per
-    # hour and per IP without a token); GitHub API as a fallback.
+    # Latest commit of main: from the dashboard (the commit it was deployed
+    # from, in the answer to the last heartbeat or else /api/version), not
+    # limited like the GitHub API (60 requests per hour and per IP without a
+    # token); GitHub API as a fallback.
     $Sha = $null
+    if ($script:HeartbeatReply -and $script:LastReportAt -and ((Get-Date) - $script:LastReportAt).TotalMinutes -lt 15) {
+        $Sha = $script:HeartbeatReply.sha
+    }
+
     $Config = Get-AgentConfig
-    if ($Config) {
+    if (-not $Sha -and $Config) {
         try {
             $Sha = (Invoke-RestMethod -Uri "$($Config.apiUrl.TrimEnd('/'))/api/version" -TimeoutSec 15 -UseBasicParsing -ErrorAction Stop).sha
         }
@@ -4311,7 +4399,7 @@ Write-Log "========================================"
 Write-Log "Photobooth Agent started"
 Write-Log "Agent version: $AgentVersion"
 Write-Log "Booth ID: $BoothId"
-Write-Log "Heartbeat interval: $HeartbeatInterval seconds"
+Write-Log "Heartbeat interval: $HeartbeatInterval seconds, reported when something changes or every $ReportInterval seconds"
 
 try {
     if (Test-NewBoot) {
@@ -4410,7 +4498,7 @@ while ($true) {
 
     }
 
-    if ($StatusJson) {
+    if ($StatusJson -and (Test-ReportDue -Status $Status)) {
 
         # Round-trip time and failures are reported with the next heartbeat.
         $Stopwatch = [Diagnostics.Stopwatch]::StartNew()
@@ -4422,6 +4510,8 @@ while ($true) {
             if ($Result -eq "sent") {
                 $LastHeartbeatMs = [int]$Stopwatch.ElapsedMilliseconds
                 $FailedHeartbeats = 0
+                $LastReportAt = Get-Date
+                $LastReportSignature = Get-StatusSignature -Status $Status
 
                 # The dashboard moved the old name's settings with this heartbeat.
                 if ($PreviousBoothId) {
@@ -4659,11 +4749,21 @@ while ($true) {
         Write-Log "Paper alert error: $($_.Exception.Message)"
     }
 
-    # Booth config again every minute (304 when unchanged): a Smart Flash switch
-    # in the dashboard reaches the lights script without restarting the booth.
+    # Booth config again when the dashboard says it may have changed (hourly if
+    # it does not say): a Smart Flash switch in the dashboard reaches the lights
+    # script without restarting the booth.
     if ($SetupDone.config -and (Get-Date) -ge $NextConfigCheck) {
         $NextConfigCheck = (Get-Date).AddMinutes(1)
-        try { Update-BoothConfig; Update-ComputerName }
+        try {
+            $ConfigNow = "$($HeartbeatReply.config)"
+            $ConfigDue = if ($ConfigNow) { $ConfigNow -ne $BoothConfigSeen } else { (Get-Date) -ge $NextBoothConfigFetch }
+            if ($ConfigDue) {
+                Update-BoothConfig
+                $BoothConfigSeen = $ConfigNow
+                $NextBoothConfigFetch = (Get-Date).AddSeconds($BoothConfigInterval)
+            }
+            Update-ComputerName
+        }
         catch { Write-Log "Booth config check error: $($_.Exception.Message)" }
 
         # A brightness or Smart Flash change is written right away: left to the

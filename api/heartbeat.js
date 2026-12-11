@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
-import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory } from "../lib/store.js";
+import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory, getConfigInputs } from "../lib/store.js";
 import { reportingPrinter, poweredOnSince } from "../lib/history.js";
 import { reportBoothProblem } from "../lib/booth-alerts.js";
 
@@ -27,6 +28,9 @@ export async function GET(request) {
 // POST /api/heartbeat
 // Authorization: Bearer <DASHBOARD_TOKEN>
 // Body: the agent's status.json
+// Answers what the booth would otherwise come and ask for (agent >= 1.67.0):
+// sha: the commit deployed (see /api/version), to update itself;
+// config: changes when its /api/booth-config may have (null: unknown).
 export async function POST(request) {
   try {
     const denied = await authorizeDashboard(request);
@@ -123,5 +127,13 @@ export async function POST(request) {
     console.error(error);
   }
 
-  return json({ ok: true, boothId, receivedAt });
+  const sha = process.env.VERCEL_GIT_COMMIT_SHA || null;
+  let config = null;
+  try {
+    config = createHash("sha256").update(JSON.stringify([sha, await getConfigInputs(boothId)])).digest("base64url").slice(0, 16);
+  } catch (error) {
+    console.error(error);
+  }
+
+  return json({ ok: true, boothId, receivedAt, sha, config });
 }
