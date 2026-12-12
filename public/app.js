@@ -1499,10 +1499,10 @@ async function loadConfig() {
 }
 
 // Historique tab: when each booth was on (api/history.js, lib/history.js).
-const PERIODS = { day: "24 h", week: "7 jours", month: "30 jours" };
-const PERIOD_DAYS = { day: 1, week: 7, month: 30 };
+const PERIODS = { hours: "5 h", day: "24 h", week: "7 jours", month: "30 jours" };
+const PERIOD_DAYS = { hours: 1, day: 1, week: 7, month: 30 };
 const STATES = { on: "Allumé", alone: "Allumé, sans internet", off: "Éteint", unknown: "Pas encore suivi" };
-let historyPeriod = "day";
+let historyPeriod = "hours";
 const byBoothName = new Intl.Collator("fr", { numeric: true, sensitivity: "base" }).compare;
 let historyData = null;
 const historyOpen = new Set();
@@ -1545,6 +1545,12 @@ const onTime = (intervals) => intervals.filter(isOn).reduce((sum, i) => sum + i.
 // Labelled marks under which the strips are read: hours, or days.
 function historyTicks(from, to, period) {
   const ticks = [];
+  if (period === "hours") {
+    for (let t = midnight(from); t < to; t += 3600000) {
+      if (t > from) ticks.push({ at: t, label: `${new Date(t).getHours()} h` });
+    }
+    return ticks;
+  }
   if (period === "day") {
     for (let t = midnight(from); t < to; t += 3600000) {
       if (t > from && new Date(t).getHours() % 6 === 0) ticks.push({ at: t, label: `${new Date(t).getHours()} h` });
@@ -1663,7 +1669,8 @@ function renderHistory() {
   hideTip();
   const { now, since, histories, booths } = historyData;
   const start = since ? Date.parse(since) : now;
-  const from = historyPeriod === "day" ? now - 86400000 : midnight(now, 1 - PERIOD_DAYS[historyPeriod]);
+  const from = historyPeriod === "hours" ? now - 5 * 3600000
+    : historyPeriod === "day" ? now - 86400000 : midnight(now, 1 - PERIOD_DAYS[historyPeriod]);
   const ticks = historyTicks(from, now, historyPeriod);
 
   // By name, numbers in order ("CINEBOOTH-2" before "CINEBOOTH-13").

@@ -180,7 +180,7 @@ const globals = {
 };
 
 const run = new Function(...Object.keys(globals),
-  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab };`);
+  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab, setHistoryPeriod: (p) => { historyPeriod = p; } };`);
 
 const app = run(...Object.values(globals));
 
@@ -213,8 +213,12 @@ if (document.getElementById("error").textContent) throw new Error("config: " + d
 const cards = document.getElementById("config").children.length;
 if (cards < 2) throw new Error(`expected config cards, got ${cards}`);
 
-// Historique tab: drawn, one booth opened day by day.
+// Historique tab: 5 h by default, then 24 h, one booth opened day by day.
 app.historyOpen.add("ONLINE-FULL");
+await app.loadHistory();
+const recent = flatten(document.getElementById("history"));
+if (!recent.includes("ONLINE-FULL") || !recent.includes("5 h")) throw new Error("history on 5 h not drawn");
+app.setHistoryPeriod("day");
 await app.loadHistory();
 if (document.getElementById("error").textContent) throw new Error("history: " + document.getElementById("error").textContent);
 const drawn = flatten(document.getElementById("history"));
