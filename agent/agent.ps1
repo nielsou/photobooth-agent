@@ -1188,6 +1188,66 @@ function Update-PrinterAlert {
     }
 }
 
+# While a popup is up, its cause is checked again every few seconds, so that it
+# goes away as soon as the problem is fixed (camera switched on, cover closed,
+# paper loaded): left to the heartbeat and the printer's 60 s cache, it stayed
+# up to two minutes (2026-12-12). This only removes a popup: a new or changed
+# problem still waits for the heartbeat, which checks everything. Once removed,
+# the heartbeat runs at once, so the dashboard learns it too.
+$AlertCheckInterval = 5
+$NextAlertCheck = Get-Date
+
+function Clear-FixedAlert {
+    param($Status)
+
+    if ((Get-Date) -lt $script:NextAlertCheck) { return }
+    $script:NextAlertCheck = (Get-Date).AddSeconds($AlertCheckInterval)
+
+    if (-not (Test-Path $AlertFile)) { return }
+    $Current = $null
+    try { $Current = Get-Content $AlertFile -Raw | ConvertFrom-Json } catch { return }
+    # Countdown badge (prints left): the printer is printing, leave it alone.
+    if (-not $Current -or $Current.whenLow) { return }
+
+    $Fixed = $false
+
+    if ($script:CameraAlert -and $Current.id -eq $script:CameraAlert.id) {
+        $script:CameraStatus = $null
+        $Camera = Get-CameraStatus
+        $Fixed = $Camera -and $Camera.ok -ne $false
+        if ($Fixed) { $script:CameraMissingChecks = 0 }
+    }
+    else {
+        # Same rule as the heartbeat: never talk to the printer while a job
+        # is being sent to it (it resumes the stuck one once fixed).
+        $Busy = $false
+        foreach ($Queue in @($Status.printers | Where-Object { $_.manufacturer -match 'Dai Nippon|CITIZEN' -and $_.connected -ne $false })) {
+            $Jobs = @(Get-PrintJob -PrinterName $Queue.name -ErrorAction SilentlyContinue | Sort-Object SubmittedTime)
+            if ($Jobs.Count -eq 0) { continue }
+            if (((Get-Date) - $Jobs[0].SubmittedTime).TotalSeconds -lt 120) { $Busy = $true; break }
+            $State = "$((Get-Printer -Name $Queue.name -ErrorAction SilentlyContinue).PrinterStatus)"
+            if ($State -match 'Printing|Busy|Processing|IoActive') { $Busy = $true; break }
+        }
+        if ($Busy) { return }
+
+        $script:DnpNextQuery = Get-Date
+        $Devices = @(Get-DnpInfo -Busy $false)
+
+        # The printer must answer: no answer is not "fixed".
+        if (@($Devices | Where-Object { $null -ne $_.statusCode }).Count -gt 0) {
+            $Match = Find-PrinterAlert -DnpDevices $Devices
+            $Fixed = -not $Match -or $Match.Alert.whenLow
+        }
+    }
+
+    if ($Fixed) {
+        Remove-Item $AlertFile -Force -ErrorAction SilentlyContinue
+        Write-Log "Printer alert popup removed (fixed: $($Current.id))"
+        return $true
+    }
+    return $false
+}
+
 # --------------------------------------------------
 # FONTS
 # --------------------------------------------------
@@ -4805,6 +4865,13 @@ while ($true) {
                 try { Set-EventStickers }
                 catch { Write-Log "Stickers error: $($_.Exception.Message)" }
             }
+        }
+
+        # A popup goes away as soon as its problem is fixed, and the dashboard
+        # is told right away (heartbeat now rather than at its time).
+        if ($Status) {
+            try { if (Clear-FixedAlert -Status $Status) { $NextHeartbeat = Get-Date } }
+            catch { Write-Log "Alert check error: $($_.Exception.Message)" }
         }
 
         if ((Get-Date) -ge $NextUpdateCheck -and (Get-Date) -lt $NextHeartbeat) {

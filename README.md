@@ -89,6 +89,13 @@ the printer is fine again. The agent (SYSTEM) creates the task and downloads
 Texts, link and snooze live in `api/booth-config.js`
 per booth type (only Signature for now); the agent fetches them when they change.
 
+A popup goes away within about 5 s of its problem being fixed (agent >= 1.68.0,
+`Clear-FixedAlert`): while one is up, the agent checks its cause again every 5 s
+(the camera, or the printer's status code, never while a job is being sent) and
+removes it once fixed, then runs its heartbeat at once so the dashboard learns it
+too. Before, it waited for the next heartbeat and the printer's 60 s cache, up to
+two minutes. A new or changed problem still waits for the heartbeat.
+
 Low paper (agent >= 1.44.0, alert `paperLow` with `whenLow: 9`): from 9 prints
 left down to 1, with no printer error, no popup opens; the bottom-right badge
 shows the count instead of the "!" and is updated as prints go out (the agent
