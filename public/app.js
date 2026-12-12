@@ -59,6 +59,19 @@ function formatDate(iso) {
 // Agents before 1.3.0 still report virtual printers.
 const VIRTUAL_PRINTER = /OneNote|Print to PDF|XPS Document Writer|^Fax$/i;
 
+// The printers worth showing: no virtual ones, and no dead copy. A printer
+// plugged into another USB port gets a second queue from Windows ("CITIZEN
+// CZ-01 (Copie 1)"), the first one staying "Débranchée" with nothing behind
+// it (CINEBOOTH-32, 2026-12-12). A booth has one printer per model (the strip
+// printer is the same DS620 queue), so when exactly one queue of a driver is
+// plugged in, its unplugged USB queues are hidden. Left as they are in
+// Windows: the booth software prints fine.
+function shownPrinters(printers) {
+  const list = asList(printers).filter((p) => !VIRTUAL_PRINTER.test(p.name || ""));
+  const plugged = (driver) => list.filter((p) => p.driver === driver && p.connected === true).length;
+  return list.filter((p) => !(p.connected === false && p.connection === "usb" && p.driver && plugged(p.driver) === 1));
+}
+
 // Spooler printer status flags (Get-Printer PrinterStatus) → label, severity.
 const PRINTER_STATUS = {
   Error: ["Erreur", "bad"],
@@ -230,7 +243,7 @@ function statusSince(code, since) {
 // "Impression") is in the tooltip; a problem has its own badge beside it.
 // `strip`: the secondary printer badge, on the line of the main printer.
 function printersCell(boothId, printers, strip, stripMain, since) {
-  const list = asList(printers).filter((p) => !VIRTUAL_PRINTER.test(p.name || ""));
+  const list = shownPrinters(printers);
 
   if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
 
@@ -1064,8 +1077,8 @@ async function refresh() {
     const online = booths.filter((b) => b.online).length;
     const troubled = booths
       .filter((b) => b.online)
-      .flatMap((b) => asList(b.status?.printers))
-      .filter((p) => !VIRTUAL_PRINTER.test(p.name || "") && isPrinterInTrouble(p)).length;
+      .flatMap((b) => shownPrinters(b.status?.printers))
+      .filter((p) => isPrinterInTrouble(p)).length;
 
     $("login").hidden = true;
     $("logout").hidden = false;
@@ -1489,7 +1502,8 @@ async function loadConfig() {
 const PERIODS = { day: "24 h", week: "7 jours", month: "30 jours" };
 const PERIOD_DAYS = { day: 1, week: 7, month: 30 };
 const STATES = { on: "Allumé", alone: "Allumé, sans internet", off: "Éteint", unknown: "Pas encore suivi" };
-let historyPeriod = "week";
+let historyPeriod = "day";
+const byBoothName = new Intl.Collator("fr", { numeric: true, sensitivity: "base" }).compare;
 let historyData = null;
 const historyOpen = new Set();
 
@@ -1652,7 +1666,8 @@ function renderHistory() {
   const from = historyPeriod === "day" ? now - 86400000 : midnight(now, 1 - PERIOD_DAYS[historyPeriod]);
   const ticks = historyTicks(from, now, historyPeriod);
 
-  const rows = booths.map((booth) => {
+  // By name, numbers in order ("CINEBOOTH-2" before "CINEBOOTH-13").
+  const rows = [...booths].sort((a, b) => byBoothName(a.boothId, b.boothId)).map((booth) => {
     // A booth online right now is on up to this minute.
     const record = histories[booth.boothId] || {};
     const segments = asList(record.segments).map((s) => [...s]);
