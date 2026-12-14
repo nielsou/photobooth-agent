@@ -279,4 +279,19 @@ same(since(follow([0, null, 0], [1, null, 1000], [2, null, 1000])), `1000 ${at(1
 same(since(follow([0, null, 1000], [60, null, 1000])), `1000 ${at(60)}+`, "status after a power-off");
 same(since(follow([0, null, 1000], [1, null, null])), null, "printer gone");
 
+// Cinebooth 150 at the end of its prints: grey, no error, not counted in trouble.
+const kitBooth = (left) => ({
+  boothId: "CINE-150", type: "Cinebooth 150", online: true, ageSeconds: 5, receivedAt: now,
+  status: {
+    agentVersion: "1.68.0", spooler: "Running", printerAlert: "finished",
+    printers: [{ name: "CITIZEN CZ-01 (Copie 1)", connected: true, connection: "usb", driver: "CITIZEN CZ-01", queueJobs: 4, oldestJobSeconds: 480,
+      jobs: [{ document: "a.jpg", status: "Printing", totalPages: 1, pagesPrinted: 0 }], dnp: { statusCode: 1200, mediaRemaining: left } }],
+  },
+});
+const kitRow = (left) => flatten(app.boothRow(kitBooth(left))).replace(/\s+/g, " ");
+if (!kitRow(2).includes("Impressions terminées") || kitRow(2).includes("bloquée") === false || kitRow(2).includes("(1200)")) throw new Error(`kit finished row: ${kitRow(2)}`);
+if (!kitRow(120).includes("(1200)")) throw new Error("a ribbon end with 120 prints left is still an error");
+same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 2 }] }), "", "Cinebooth 150 prints used up: no error");
+same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 120 }] }), "1200", "ribbon end with prints left: still an error");
+
 console.log(`dashboard OK: ${rendered} booth rows, ${cards} configuration cards`);

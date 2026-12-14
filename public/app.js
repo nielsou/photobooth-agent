@@ -151,15 +151,25 @@ function printerProblems(p) {
   return states.filter(([label], i) => states.findIndex(([l]) => l === label) === i);
 }
 
-function isPrinterInTrouble(p) {
+// Cinebooth 150 whose prints are used up (popup "finished"): the normal end,
+// shown in grey. With many prints still counted it is a broken ribbon.
+const FINISHED_MAX_LEFT = 9;
+
+function kitDone(p, popupShown) {
+  return popupShown === "finished" && Boolean(p.dnp) && !(p.dnp.mediaRemaining > FINISHED_MAX_LEFT);
+}
+
+function isPrinterInTrouble(p, popupShown = null) {
+  if (kitDone(p, popupShown)) return false;
   return printerProblems(p).some(([, severity]) => severity === "bad")
     || (Number(p.oldestJobSeconds) || 0) > STUCK_JOB_SECONDS;
 }
 
 // Prints left and print queue, in one badge: the worst of the two gives the color.
-function supplyView(p, key) {
-  const media = mediaState(p.dnp);
+function supplyView(p, key, done = false) {
+  const media = done ? { label: "Terminé", kind: "muted", title: "Impressions incluses utilisées" } : mediaState(p.dnp);
   const queue = queueState(p);
+  if (done) queue.kind = "muted";
   const kind = ["bad", "warn", "ok", "muted"].find((k) => k === media?.kind || k === queue.kind);
   const label = media ? `${media.label} - ${queue.label}` : queue.label[0].toUpperCase() + queue.label.slice(1);
   const pill = tipBadge(label, kind, media?.title || "");
@@ -242,7 +252,7 @@ function statusSince(code, since) {
 // nothing else is said. What does not prevent printing ("Veille",
 // "Impression") is in the tooltip; a problem has its own badge beside it.
 // `strip`: the secondary printer badge, on the line of the main printer.
-function printersCell(boothId, printers, strip, stripMain, since) {
+function printersCell(boothId, printers, strip, stripMain, since, popupShown = null) {
   const list = shownPrinters(printers);
 
   if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
@@ -251,9 +261,10 @@ function printersCell(boothId, printers, strip, stripMain, since) {
 
   return el("ul", { class: "printers" }, ...list.map((p, i) => {
     const problems = printerProblems(p);
+    const done = kitDone(p, popupShown);
 
-    const trouble = problems.filter(([, s]) => s === "bad" || s === "warn");
-    const kind = trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
+    const trouble = done ? [["Impressions terminées", "muted"]] : problems.filter(([, s]) => s === "bad" || s === "warn");
+    const kind = done ? "muted" : trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
       : p.connected === true ? "ok" : "muted";
     const title = [p.name, ...problems.map(([label]) => label)].filter(Boolean).join(" · ");
 
@@ -262,11 +273,11 @@ function printersCell(boothId, printers, strip, stripMain, since) {
       el("div", { class: "printer-line" },
         el("span", { class: `badge ${kind} printer-name`, title }, p.name || "?"),
         ...trouble.map(([label, severity]) => badge(label, severity)),
-        statusSince(p.dnp?.statusCode, since),
+        done ? null : statusSince(p.dnp?.statusCode, since),
         p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
       ),
       el("div", { class: "printer-line" },
-        p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`),
+        p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`, done),
         ...(i === main ? strip : []),
       ),
     );
@@ -920,7 +931,7 @@ function networkCell(s) {
 }
 
 // Printer alert popups shown on the booth screen (agent >= 1.10.0).
-const POPUP_LABELS = { camera: "Appareil photo non détecté", paper: "Plus de papier", paperWrong: "Papier mal installé", jam: "Bourrage", open: "Imprimante ouverte", error: "Problème d'imprimante" };
+const POPUP_LABELS = { camera: "Appareil photo non détecté", finished: "Impressions terminées", paper: "Plus de papier", paperWrong: "Papier mal installé", jam: "Bourrage", open: "Imprimante ouverte", error: "Problème d'imprimante" };
 
 // Booth-wide printing notes shown above the printers list: Windows print
 // service stopped (nothing prints at all), popup currently on the booth screen.
@@ -989,7 +1000,7 @@ function boothRow(booth) {
     el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null),
+      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
     el("td", {}, forget),
@@ -1077,8 +1088,8 @@ async function refresh() {
     const online = booths.filter((b) => b.online).length;
     const troubled = booths
       .filter((b) => b.online)
-      .flatMap((b) => shownPrinters(b.status?.printers))
-      .filter((p) => isPrinterInTrouble(p)).length;
+      .flatMap((b) => shownPrinters(b.status?.printers).map((p) => [p, b.status?.printerAlert]))
+      .filter(([p, popupShown]) => isPrinterInTrouble(p, popupShown)).length;
 
     $("login").hidden = true;
     $("logout").hidden = false;
