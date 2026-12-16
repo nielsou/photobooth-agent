@@ -229,6 +229,30 @@ function Get-DnpInfo {
 # COLLECT STATUS
 # --------------------------------------------------
 
+# Arduino boards (USB serial): genuine Arduino (2341, 2A03), CH340 clones
+# (1A86), FTDI (0403), CP210x (10C4), SparkFun (1B4F), Adafruit (239A).
+# The COM port number matters to the booth software. A board plugged in
+# without its driver has no COM port ("driverMissing").
+function Get-ArduinoBoards {
+    Get-PnpDevice -ErrorAction Stop |
+        Where-Object {
+            $_.InstanceId -match '^USB\\VID_(1A86|2341|2A03|0403|10C4|1B4F|239A)&' -and
+            ($_.Class -eq "Ports" -or ($_.Present -and "$($_.Status)" -eq "Error"))
+        } |
+        ForEach-Object {
+            $Com = $null
+            if ("$($_.FriendlyName)" -match '\((COM\d+)\)') { $Com = $Matches[1] }
+
+            [PSCustomObject]@{
+                name          = $_.FriendlyName
+                com           = $Com
+                usbId         = ($_.InstanceId -replace '^USB\\(VID_[0-9A-F]{4}&PID_[0-9A-F]{4}).*$', '$1')
+                present       = [bool]$_.Present
+                driverMissing = ($_.Class -ne "Ports")
+            }
+        }
+}
+
 function Get-AgentStatus {
 
     # Internet
@@ -300,34 +324,9 @@ function Get-AgentStatus {
         Write-Log "Network detection error: $($_.Exception.Message)"
     }
 
-    # Arduino boards (USB serial): genuine Arduino (2341, 2A03), CH340 clones
-    # (1A86), FTDI (0403), CP210x (10C4), SparkFun (1B4F), Adafruit (239A).
-    # The COM port number matters to the booth software. A board plugged in
-    # without its driver has no COM port ("driverMissing").
     $Arduino = @()
-
-    try {
-        $Arduino = @(Get-PnpDevice -ErrorAction Stop |
-            Where-Object {
-                $_.InstanceId -match '^USB\\VID_(1A86|2341|2A03|0403|10C4|1B4F|239A)&' -and
-                ($_.Class -eq "Ports" -or ($_.Present -and "$($_.Status)" -eq "Error"))
-            } |
-            ForEach-Object {
-                $Com = $null
-                if ("$($_.FriendlyName)" -match '\((COM\d+)\)') { $Com = $Matches[1] }
-
-                [PSCustomObject]@{
-                    name          = $_.FriendlyName
-                    com           = $Com
-                    usbId         = ($_.InstanceId -replace '^USB\\(VID_[0-9A-F]{4}&PID_[0-9A-F]{4}).*$', '$1')
-                    present       = [bool]$_.Present
-                    driverMissing = ($_.Class -ne "Ports")
-                }
-            })
-    }
-    catch {
-        Write-Log "Arduino detection error: $($_.Exception.Message)"
-    }
+    try { $Arduino = @(Get-ArduinoBoards) }
+    catch { Write-Log "Arduino detection error: $($_.Exception.Message)" }
 
     # Spooler
     $SpoolerStatus = "Unknown"
@@ -902,6 +901,11 @@ function Update-BoothConfig {
     }
     $script:CameraAlert = $CameraAlert
 
+    # Kept on disk: the panel must also show at a power-on without internet.
+    $script:StartupConfig = $Body.startupCheck
+    if ($StartupConfig) { $StartupConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupConfigFile -Encoding UTF8 }
+    else { Remove-Item $StartupConfigFile -Force -ErrorAction SilentlyContinue }
+
     # One QR code image per alert, next to the config (readable by the helper).
     foreach ($Alert in $Alerts) {
         $QrFile = $null
@@ -1197,6 +1201,19 @@ function Update-PrinterAlert {
 $AlertCheckInterval = 5
 $NextAlertCheck = Get-Date
 
+function Test-PrinterBusy {
+    param($Printers)
+
+    foreach ($Queue in @($Printers | Where-Object { $_.manufacturer -match 'Dai Nippon|CITIZEN' -and $_.connected -ne $false })) {
+        $Jobs = @(Get-PrintJob -PrinterName $Queue.name -ErrorAction SilentlyContinue | Sort-Object SubmittedTime)
+        if ($Jobs.Count -eq 0) { continue }
+        if (((Get-Date) - $Jobs[0].SubmittedTime).TotalSeconds -lt 120) { return $true }
+        $State = "$((Get-Printer -Name $Queue.name -ErrorAction SilentlyContinue).PrinterStatus)"
+        if ($State -match 'Printing|Busy|Processing|IoActive') { return $true }
+    }
+    return $false
+}
+
 function Clear-FixedAlert {
     param($Status)
 
@@ -1220,15 +1237,7 @@ function Clear-FixedAlert {
     else {
         # Same rule as the heartbeat: never talk to the printer while a job
         # is being sent to it (it resumes the stuck one once fixed).
-        $Busy = $false
-        foreach ($Queue in @($Status.printers | Where-Object { $_.manufacturer -match 'Dai Nippon|CITIZEN' -and $_.connected -ne $false })) {
-            $Jobs = @(Get-PrintJob -PrinterName $Queue.name -ErrorAction SilentlyContinue | Sort-Object SubmittedTime)
-            if ($Jobs.Count -eq 0) { continue }
-            if (((Get-Date) - $Jobs[0].SubmittedTime).TotalSeconds -lt 120) { $Busy = $true; break }
-            $State = "$((Get-Printer -Name $Queue.name -ErrorAction SilentlyContinue).PrinterStatus)"
-            if ($State -match 'Printing|Busy|Processing|IoActive') { $Busy = $true; break }
-        }
-        if ($Busy) { return }
+        if (Test-PrinterBusy -Printers $Status.printers) { return }
 
         $script:DnpNextQuery = Get-Date
         $Devices = @(Get-DnpInfo -Busy $false)
@@ -2957,6 +2966,220 @@ function Get-CameraStatus {
 }
 
 # --------------------------------------------------
+# PANEL AT POWER-ON
+# --------------------------------------------------
+
+# Once per power-on, the person installing the booth sees what is ready and
+# what is not (printer, camera, lights, internet, LumaBooth). The agent keeps
+# startup.json up to date while the panel is up, so that a cable plugged in
+# turns its line green; popup.ps1 shows it and writes the panel's id in
+# startup-closed.json once closed: never shown again until the next power-on.
+# Texts from booth-config (STARTUP_CHECKS, booths only).
+$StartupFile = "$AgentDir\startup.json"
+$StartupConfigFile = "$AgentDir\startup-config.json"
+$StartupClosedFile = "$env:PUBLIC\PhotoboothAgent\startup-closed.json"
+$StartupConfig = $null
+$StartupCheck = $null
+# Devices and Wi-Fi take a while after power-on, LumaBooth a little longer:
+# not called missing before that (seconds).
+$StartupSettling = 90
+$StartupSoftwareSettling = 180
+# Nobody signed in, or the popup helper is gone: the agent gives up (seconds).
+$StartupMaxSeconds = 1200
+
+if (Test-Path $StartupConfigFile) {
+    try { $StartupConfig = Get-Content $StartupConfigFile -Raw | ConvertFrom-Json } catch { }
+}
+
+function Test-InternetNow {
+    $Client = New-Object Net.Sockets.TcpClient
+    try { return $Client.ConnectAsync("www.google.com", 443).Wait(3000) -and $Client.Connected }
+    catch { return $false }
+    finally { $Client.Dispose() }
+}
+
+# State of an item (ok / warn / bad), which of its texts says it, and whether
+# it may only be starting ("settling").
+function New-StartupState {
+    param([string]$State, [string]$Text, $Count = $null, $Label = $null, [switch]$Settling)
+    return [PSCustomObject]@{ state = $State; text = $Text; count = $Count; label = $Label; settling = [bool]$Settling }
+}
+
+function Get-StartupPrinter {
+    param($Devices, [bool]$Busy)
+
+    $Devices = @($Devices | Where-Object { $_ })
+    if ($Devices.Count -eq 0) {
+        if ($Busy) { return New-StartupState "ok" "printing" }
+        return New-StartupState "bad" "missing" -Settling
+    }
+
+    $Device = $Devices[0]
+    $Code = $Device.statusCode
+    $Left = $Device.mediaRemaining
+
+    if ($null -ne $Code -and $Code -ge 1000) {
+        $Label = $null
+        if ($script:DnpCodeLabels) { $Label = $script:DnpCodeLabels."$Code" }
+        if (-not $Label) { $Label = "Code $Code" }
+        return New-StartupState "bad" "error" -Label $Label
+    }
+    if ($null -eq $Code -and $null -eq $Left) { return New-StartupState "bad" "silent" -Settling }
+    if ($null -eq $Left) { return New-StartupState "ok" "okNoCount" }
+    if ($Left -le 0) { return New-StartupState "bad" "empty" }
+    $Paper = $script:StartupConfig.paper
+    if ($Left -lt [int]$Paper.changeBelow) { return New-StartupState "bad" "change" -Count $Left }
+    if ($Left -le [int]$Paper.guestsUpTo) { return New-StartupState "warn" "guests" -Count $Left }
+    return New-StartupState "ok" "ok" -Count $Left
+}
+
+function Get-StartupState {
+    param([string]$Id)
+
+    switch ($Id) {
+        "printer" {
+            # Same rule as everywhere: never talk to the printer while a job
+            # is being sent to it.
+            if (-not $script:DnpReady) { throw "DNP support unavailable" }
+            $Printers = @()
+            if ($script:Status) { $Printers = $script:Status.printers }
+            $Busy = Test-PrinterBusy -Printers $Printers
+            if (-not $Busy) { $script:DnpNextQuery = Get-Date }
+            return Get-StartupPrinter -Devices (Get-DnpInfo -Busy $Busy) -Busy $Busy
+        }
+        "camera" {
+            $script:CameraStatus = $null
+            $Camera = Get-CameraStatus
+            if ($null -eq $Camera.ok) { return New-StartupState "warn" "unknown" }
+            if ($Camera.ok) { return New-StartupState "ok" "ok" }
+            return New-StartupState "bad" "missing" -Settling
+        }
+        "lights" {
+            $Boards = @(Get-ArduinoBoards | Where-Object { $_.present })
+            if (@($Boards | Where-Object { $_.com -and -not $_.driverMissing }).Count -gt 0) { return New-StartupState "ok" "ok" }
+            if ($Boards.Count -gt 0) { return New-StartupState "bad" "driver" -Settling }
+            return New-StartupState "bad" "missing" -Settling
+        }
+        "internet" {
+            if (Test-InternetNow) { return New-StartupState "ok" "ok" }
+            # The booth still takes and prints photos without it.
+            return New-StartupState "warn" "missing" -Settling
+        }
+        "software" {
+            if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(dslrBooth|LumaBooth)' }) { return New-StartupState "ok" "ok" }
+            return New-StartupState "bad" "missing" -Settling
+        }
+    }
+    return $null
+}
+
+# What startup.json says: the lines of the panel and its headline.
+function ConvertTo-StartupPanel {
+    param([string]$Id, [double]$Elapsed, $States)
+
+    $Config = $script:StartupConfig
+    $Items = @(foreach ($Item in @($Config.items | Where-Object { $_ })) {
+        $Found = $States[$Item.id]
+        $Delay = if ($Item.id -eq "software") { $script:StartupSoftwareSettling } else { $script:StartupSettling }
+
+        if (-not $Found -or ($Found.settling -and $Elapsed -lt $Delay)) {
+            $State = "wait"
+            $Text = "$($Config.waiting)"
+        }
+        else {
+            $State = $Found.state
+            $Text = "$($Item."$($Found.text)")".Replace("{n}", "$($Found.count)").Replace("{label}", "$($Found.label)")
+        }
+        [PSCustomObject]@{ id = $Item.id; label = $Item.label; state = $State; text = $Text }
+    })
+
+    $Problems = @($Items | Where-Object { $_.state -in "bad", "warn" }).Count
+    $Waiting = @($Items | Where-Object { $_.state -eq "wait" }).Count
+    $State = if (@($Items | Where-Object { $_.state -eq "bad" }).Count -gt 0) { "bad" } elseif ($Problems -gt 0) { "warn" } elseif ($Waiting -gt 0) { "wait" } else { "ok" }
+    $Headline = switch ($Problems) {
+        0 { if ($Waiting -gt 0) { $Config.headline.wait } else { $Config.headline.ok } }
+        1 { $Config.headline.one }
+        default { "$($Config.headline.many)".Replace("{n}", "$Problems") }
+    }
+
+    return [PSCustomObject]@{
+        id         = $Id
+        booth      = $BoothId
+        state      = $State
+        headline   = $Headline
+        items      = $Items
+        checked    = "$($Config.checked)".Replace("{time}", (Get-Date -Format "HH:mm:ss"))
+        closing    = $Config.closing
+        button     = $Config.button
+        closeAfter = $Config.closeAfter
+        elapsed    = [int]$Elapsed
+    }
+}
+
+# New power-on: the panel opens on "checking" as soon as someone is signed in.
+function Start-StartupCheck {
+    Remove-Item $StartupFile -Force -ErrorAction SilentlyContinue
+    $script:StartupCheck = $null
+    if (-not $script:StartupConfig) { return }
+
+    $Id = (Get-Date).ToUniversalTime().ToString("o")
+    $script:StartupCheck = @{ id = $Id; offset = 0; watch = [Diagnostics.Stopwatch]::StartNew(); next = Get-Date; headline = "" }
+    ConvertTo-StartupPanel -Id $Id -Elapsed 0 -States @{} | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupFile -Encoding UTF8
+    Write-Log "Power-on panel: started"
+}
+
+# Agent restarted (self-update) while the panel is up: same panel, continued.
+function Resume-StartupCheck {
+    if (-not (Test-Path $StartupFile)) { return }
+    $Saved = Get-Content $StartupFile -Raw | ConvertFrom-Json
+    if (-not $Saved.id -or -not $script:StartupConfig) { Remove-Item $StartupFile -Force; return }
+    $script:StartupCheck = @{ id = "$($Saved.id)"; offset = [int]$Saved.elapsed; watch = [Diagnostics.Stopwatch]::StartNew(); next = Get-Date; headline = "" }
+}
+
+# Called all along the power-on work and between two heartbeats: every 5 s
+# while something is missing, else every 15 s.
+function Step-StartupCheck {
+    $Check = $script:StartupCheck
+    if (-not $Check -or (Get-Date) -lt $Check.next) { return }
+
+    try {
+        # Seconds counted, not read from the clock, which Windows may set right
+        # in the middle of a start.
+        $Elapsed = $Check.offset + $Check.watch.Elapsed.TotalSeconds
+
+        $Closed = $null
+        if (Test-Path $StartupClosedFile) { try { $Closed = (Get-Content $StartupClosedFile -Raw | ConvertFrom-Json).id } catch { } }
+
+        if ("$Closed" -eq $Check.id -or $Elapsed -gt $StartupMaxSeconds -or -not $script:StartupConfig) {
+            Remove-Item $StartupFile -Force -ErrorAction SilentlyContinue
+            $script:StartupCheck = $null
+            Write-Log "Power-on panel: $(if ("$Closed" -eq $Check.id) { "closed" } else { "given up" }) after $([int]$Elapsed) s ($($Check.headline))"
+            return
+        }
+
+        $States = @{}
+        foreach ($Item in @($script:StartupConfig.items | Where-Object { $_ })) {
+            try { $States[$Item.id] = Get-StartupState -Id $Item.id }
+            catch { Write-Log "Power-on panel, $($Item.id): $($_.Exception.Message)" }
+        }
+
+        $Panel = ConvertTo-StartupPanel -Id $Check.id -Elapsed $Elapsed -States $States
+        $Panel | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupFile -Encoding UTF8 -ErrorAction Stop
+
+        $Summary = ($Panel.items | ForEach-Object { "$($_.id) $($_.state)" }) -join ", "
+        if ($Summary -ne $Check.headline) {
+            $Check.headline = $Summary
+            Write-Log "Power-on panel: $Summary"
+        }
+        $Check.next = (Get-Date).AddSeconds($(if ($Panel.state -eq "ok") { 15 } else { 5 }))
+    }
+    catch {
+        # File being read by the popup helper: next turn.
+        $Check.next = (Get-Date).AddSeconds(2)
+    }
+}
+
+# --------------------------------------------------
 # COMPUTER NAME
 # --------------------------------------------------
 
@@ -4464,8 +4687,10 @@ Write-Log "Heartbeat interval: $HeartbeatInterval seconds, reported when somethi
 try {
     if (Test-NewBoot) {
         $LogonWatchSince = Get-Date
+        try { Start-StartupCheck } catch { Write-Log "Power-on panel error: $($_.Exception.Message)" }
         Clear-OldPrintJobs -Reason "Windows startup"
     }
+    else { Resume-StartupCheck }
 }
 catch {
     Write-Log "Startup purge error: $($_.Exception.Message)"
@@ -4512,6 +4737,8 @@ $NextPrinterRepair = Get-Date
 # With Fast Startup, "Shut down" hibernates the system and this process just
 # resumes later: a long gap between two loop turns means the PC was off/asleep.
 $LastLoopTime = Get-Date
+# Same, between two turns only: a long download within a turn is no power-on.
+$IdleSince = Get-Date
 
 # --------------------------------------------------
 # HEARTBEAT LOOP
@@ -4521,6 +4748,10 @@ while ($true) {
 
     $Gap = ((Get-Date) - $LastLoopTime).TotalMinutes
     $LastLoopTime = Get-Date
+
+    if (((Get-Date) - $IdleSince).TotalMinutes -gt 10) {
+        try { Start-StartupCheck } catch { Write-Log "Power-on panel error: $($_.Exception.Message)" }
+    }
 
     if ($Gap -gt 10) {
         $SetupDone = @{ config = $false; drivers = $false; fonts = $false; video = $false; stickers = $false; lights = $false; kiosk = $false; installs = $false; inventory = $false }
@@ -4557,6 +4788,8 @@ while ($true) {
         $StatusJson = $null
 
     }
+
+    Step-StartupCheck
 
     if ($StatusJson -and (Test-ReportDue -Status $Status)) {
 
@@ -4605,12 +4838,14 @@ while ($true) {
             }
         }
 
+        Step-StartupCheck
         # Right after the config: quick, and the lights matter during an event.
         if ($SetupDone.config -and -not $SetupDone.lights) {
             try { Install-LightsScript -Arduino $Status.arduino; $SetupDone.lights = $true }
             catch { Write-Log "Lights script error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         # Per-driver / per-font problems are reported, not retried in a loop:
         # only an unreachable dashboard or Drive (exception) is retried.
         if ($SetupDone.config -and -not $SetupDone.drivers) {
@@ -4618,16 +4853,19 @@ while ($true) {
             catch { Write-Log "Drivers error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         if (-not $SetupDone.fonts) {
             try { Install-Fonts; $SetupDone.fonts = $true }
             catch { Write-Log "Fonts error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         if ($SetupDone.config -and -not $SetupDone.video) {
             try { Install-StartScreenVideo; $SetupDone.video = $true }
             catch { Write-Log "Welcome video error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         # Tens of megabytes, once per booth: downloaded here, not in the
         # five-second loop that places the files.
         if ($SetupDone.config -and -not $SetupDone.stickers) {
@@ -4635,12 +4873,14 @@ while ($true) {
             catch { Write-Log "Sticker packs error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         # Local settings only: never retried, whatever happens.
         if ($SetupDone.config -and -not $SetupDone.kiosk) {
             if ($Kiosk) {
                 try { Set-KioskSettings }
                 catch { Write-Log "Kiosk settings error: $($_.Exception.Message)" }
 
+                Step-StartupCheck
                 try { Remove-Bloatware }
                 catch {
                     Write-Log "Apps removal error: $($_.Exception.Message)"
@@ -4653,18 +4893,21 @@ while ($true) {
                     }
                 }
 
+                Step-StartupCheck
                 try { Update-Chrome }
                 catch { Write-Log "Chrome update error: $($_.Exception.Message)" }
             }
             $SetupDone.kiosk = $true
         }
 
+        Step-StartupCheck
         # Per-program problems are reported, not retried.
         if ($SetupDone.config -and -not $SetupDone.installs) {
             try { Install-Programs; $SetupDone.installs = $true }
             catch { Write-Log "Programs install error: $($_.Exception.Message)" }
         }
 
+        Step-StartupCheck
         # After the kiosk step and installs, so that the list is up to date.
         if ($SetupDone.config -and $SetupDone.kiosk -and $SetupDone.installs -and -not $SetupDone.inventory) {
             try { Send-Inventory; $SetupDone.inventory = $true }
@@ -4850,7 +5093,9 @@ while ($true) {
     # Wait for the next heartbeat; an update check falling due meanwhile (the
     # interval can be shorter than the heartbeat, e.g. while testing) runs on time.
     $NextHeartbeat = (Get-Date).AddSeconds($HeartbeatInterval)
+    $IdleSince = Get-Date
     while ((Get-Date) -lt $NextHeartbeat) {
+        Step-StartupCheck
         Start-Sleep -Seconds ([Math]::Max(1, ((@($NextHeartbeat, $NextUpdateCheck, $NextSettingsCheck) | Sort-Object | Select-Object -First 1) - (Get-Date)).TotalSeconds))
 
         if ($SetupDone.config -and (Get-Date) -ge $NextSettingsCheck) {

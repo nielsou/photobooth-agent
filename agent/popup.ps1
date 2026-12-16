@@ -6,6 +6,8 @@
 # problem. "OK" minimizes it to a floating "!" badge (tap to reopen); both go
 # away by themselves once the agent removes alert.json. Countdown alerts (few
 # prints left) start as the badge, showing the count instead of the "!".
+# Also shows, once per power-on, the panel for the person installing the booth
+# (startup.json: what is ready, what is not).
 # Started at logon by the "Photobooth Agent Popup" task.
 
 param(
@@ -112,6 +114,188 @@ $Window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader
 "@
 
 $Badge = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $BadgeXaml))
+
+# Panel at power-on (startup.json), drawn smaller on a small or turned screen.
+[xml]$StartupXaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="#99000000"
+        Topmost="True" WindowState="Maximized" ShowInTaskbar="False" ResizeMode="NoResize"
+        FontFamily="Segoe UI" ShowActivated="True">
+  <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="32">
+    <Border Background="White" CornerRadius="20" Padding="44,36" Width="860">
+      <StackPanel>
+        <TextBlock x:Name="BoothText" FontSize="20" Foreground="#5F5E5A" Margin="0,0,0,4"/>
+        <TextBlock x:Name="HeadlineText" FontSize="40" FontWeight="SemiBold" Foreground="#1B1F24" Margin="0,0,0,18"/>
+        <StackPanel x:Name="ItemsPanel"/>
+        <Grid Margin="0,26,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Button x:Name="CloseButton" FontSize="24" Padding="56,12" Background="#2F5BEA" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+          <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center">
+            <TextBlock x:Name="CheckedText" FontSize="16" Foreground="#5F5E5A"/>
+            <TextBlock x:Name="ClosingText" FontSize="16" Foreground="#5F5E5A"/>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Viewbox>
+</Window>
+"@
+
+$StartupWindow = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $StartupXaml))
+$StartupFile = "$AgentDir\startup.json"
+$StartupClosedFile = "$env:PUBLIC\PhotoboothAgent\startup-closed.json"
+
+$Startup = @{
+    # Panel on screen, and the last one closed (kept on disk: this helper
+    # restarts after an update, and must not show it a second time).
+    Id = $null
+    ClosedId = $null
+    Raw = $null
+    Panel = $null
+    ShownAt = $null
+    OkSince = $null
+}
+try { $Startup.ClosedId = (Get-Content $StartupClosedFile -Raw -ErrorAction Stop | ConvertFrom-Json).id } catch { }
+
+function Get-Color {
+    param([string]$Color)
+    return New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($Color))
+}
+
+# One line: a round mark (never the color alone), the item, what it says.
+function New-StartupLine {
+    param($Item)
+
+    $Look = switch ($Item.state) {
+        "ok"    { @{ Back = "#1E8E4E"; Fore = "#FFFFFF"; Mark = "$([char]0x2713)"; Text = "#5F5E5A" } }
+        "warn"  { @{ Back = "#F2A30F"; Fore = "#1B1F24"; Mark = "!"; Text = "#1B1F24" } }
+        "bad"   { @{ Back = "#D92D20"; Fore = "#FFFFFF"; Mark = "$([char]0x2715)"; Text = "#1B1F24" } }
+        default { @{ Back = "#E4E2DB"; Fore = "#5F5E5A"; Mark = "$([char]0x2026)"; Text = "#5F5E5A" } }
+    }
+
+    $Grid = New-Object Windows.Controls.Grid
+    $Grid.Margin = New-Object Windows.Thickness 0, 10, 0, 10
+    foreach ($Width in 60, 190, 0) {
+        $Column = New-Object Windows.Controls.ColumnDefinition
+        if ($Width) { $Column.Width = New-Object Windows.GridLength $Width }
+        $Grid.ColumnDefinitions.Add($Column)
+    }
+
+    $Mark = New-Object Windows.Controls.TextBlock
+    $Mark.Text = $Look.Mark
+    $Mark.FontSize = 22
+    $Mark.FontWeight = "Bold"
+    $Mark.FontFamily = New-Object Windows.Media.FontFamily "Segoe UI, Segoe UI Symbol"
+    $Mark.Foreground = Get-Color $Look.Fore
+    $Mark.HorizontalAlignment = "Center"
+    $Mark.VerticalAlignment = "Center"
+    $Round = New-Object Windows.Controls.Border
+    $Round.Width = 40
+    $Round.Height = 40
+    $Round.CornerRadius = New-Object Windows.CornerRadius 20
+    $Round.Background = Get-Color $Look.Back
+    $Round.HorizontalAlignment = "Left"
+    $Round.VerticalAlignment = "Center"
+    $Round.Child = $Mark
+
+    $Label = New-Object Windows.Controls.TextBlock
+    $Label.Text = "$($Item.label)"
+    $Label.FontSize = 24
+    $Label.FontWeight = "SemiBold"
+    $Label.Foreground = Get-Color "#1B1F24"
+    $Label.VerticalAlignment = "Center"
+    [Windows.Controls.Grid]::SetColumn($Label, 1)
+
+    $Text = New-Object Windows.Controls.TextBlock
+    $Text.Text = "$($Item.text)"
+    $Text.FontSize = 22
+    $Text.TextWrapping = "Wrap"
+    $Text.Foreground = Get-Color $Look.Text
+    $Text.VerticalAlignment = "Center"
+    [Windows.Controls.Grid]::SetColumn($Text, 2)
+
+    foreach ($Part in $Round, $Label, $Text) { $Grid.Children.Add($Part) | Out-Null }
+    return $Grid
+}
+
+function Close-Startup {
+    if ($Startup.Id) {
+        $Startup.ClosedId = $Startup.Id
+        $Startup.Id = $null
+        try {
+            New-Item -ItemType Directory -Path (Split-Path $StartupClosedFile) -Force | Out-Null
+            [PSCustomObject]@{ id = $Startup.ClosedId } | ConvertTo-Json | Set-Content -Path $StartupClosedFile -Encoding UTF8
+        }
+        catch { }
+    }
+    $StartupWindow.Hide()
+}
+
+# Returns $true while the panel is on screen: the problem popups wait, it says
+# the same things.
+function Update-Startup {
+    $File = Get-Item $StartupFile -ErrorAction SilentlyContinue
+    if (-not $File) {
+        $Startup.Id = $null
+        if ($StartupWindow.IsVisible) { $StartupWindow.Hide() }
+        return $false
+    }
+
+    $Raw = $null
+    try { $Raw = Get-Content -Path $StartupFile -Raw -ErrorAction Stop; $Panel = $Raw | ConvertFrom-Json } catch { return $StartupWindow.IsVisible }
+    if (-not $Panel -or -not $Panel.id) { return $StartupWindow.IsVisible }
+    if ($Panel.id -eq $Startup.ClosedId) { return $false }
+
+    $New = $Panel.id -ne $Startup.Id
+    if ($New) {
+        # Left over from the last time the booth was on: the agent has not
+        # written this power-on's panel yet.
+        if ([Math]::Abs(((Get-Date) - $File.LastWriteTime).TotalMinutes) -gt 5) { return $false }
+        $Startup.Id = $Panel.id
+        $Startup.ShownAt = Get-Date
+        $Startup.OkSince = $null
+    }
+
+    if ($Raw -ne $Startup.Raw -or $New) {
+        $Startup.Raw = $Raw
+        $StartupWindow.FindName("BoothText").Text = "$($Panel.booth)"
+        $StartupWindow.FindName("HeadlineText").Text = "$($Panel.headline)"
+        $StartupWindow.FindName("HeadlineText").Foreground = Get-Color $(switch ($Panel.state) { "ok" { "#17713D" } "bad" { "#B42318" } default { "#1B1F24" } })
+        $StartupWindow.FindName("CheckedText").Text = "$($Panel.checked)"
+        $StartupWindow.FindName("CloseButton").Content = "$($Panel.button)"
+        $Lines = $StartupWindow.FindName("ItemsPanel").Children
+        $Lines.Clear()
+        foreach ($Item in @($Panel.items)) { $Lines.Add((New-StartupLine -Item $Item)) | Out-Null }
+    }
+
+    # Closes alone: a booth restarted during an event must not stay behind it.
+    if ($Panel.state -eq "ok") { if (-not $Startup.OkSince) { $Startup.OkSince = Get-Date } } else { $Startup.OkSince = $null }
+    $Left = [int]$Panel.closeAfter.problem - ((Get-Date) - $Startup.ShownAt).TotalSeconds
+    if ($Startup.OkSince) { $Left = [Math]::Min($Left, [int]$Panel.closeAfter.ok - ((Get-Date) - $Startup.OkSince).TotalSeconds) }
+    if ($Left -le 0) {
+        Close-Startup
+        return $false
+    }
+    $StartupWindow.FindName("ClosingText").Text = "$($Panel.closing)".Replace("{time}", ("{0}:{1:00}" -f [Math]::Floor([Math]::Ceiling($Left) / 60), ([Math]::Ceiling($Left) % 60)))
+
+    if (-not $StartupWindow.IsVisible) {
+        $StartupWindow.Show()
+        $StartupWindow.Activate() | Out-Null
+    }
+    else {
+        # Stay in front of LumaBooth, which opens meanwhile.
+        $StartupWindow.Topmost = $false
+        $StartupWindow.Topmost = $true
+    }
+    return $true
+}
+
+$StartupWindow.FindName("CloseButton").Add_Click({ Close-Startup })
+$StartupWindow.Add_Closing({ $_.Cancel = $true; Close-Startup })
 
 $State = @{
     ShownKey = $null
@@ -382,6 +566,11 @@ $Timer.Add_Tick({
             $Mutex.ReleaseMutex()
             Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -AgentDir `"$AgentDir`""
             $Window.Dispatcher.InvokeShutdown()
+            return
+        }
+
+        if (Update-Startup) {
+            if ($State.ShownKey) { Hide-All }
             return
         }
 

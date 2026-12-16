@@ -105,6 +105,27 @@ procéder au changement du papier", or on Cinebooth 150, whose paper is not
 reloaded, "vous pourrez toujours faire des photos numériques"). At 0 the usual
 paper popup opens in full; any printer error takes precedence.
 
+### Panel at power-on
+
+Booths only, agent >= 1.69.0: once per power-on (Windows start, or resume after > 10 min
+off), a panel tells the person installing the booth what is ready and what is not:
+printer (and prints left), camera, lights box, internet, LumaBooth. The agent keeps
+`startup.json` up to date (every 5 s while something is missing, else 15 s, and between
+two setup steps), so a line turns green once its cable is plugged in. Nothing is called
+missing in the first 90 s (3 min for LumaBooth): it may only be starting.
+
+`popup.ps1` shows it over LumaBooth and holds the problem popups meanwhile. "OK" closes
+it; it also closes alone 2 min after all is well, or after 10 min, so that a booth
+restarted during an event does not stay behind it. Its id is then written in
+`%PUBLIC%\PhotoboothAgent\startup-closed.json`: not shown again until the next power-on,
+even if the agent or the helper restarts. Texts and delays: `STARTUP_CHECKS` in
+`lib/printer-alerts.js`, kept on the booth in `startup-config.json` so the panel also works
+without internet.
+
+It also says whether to change the paper (`STARTUP_PAPER`): red under 150 prints left
+(under 100 on a Cinebooth 150), orange "depending on the number of guests" from 150 to 300
+(not on a Cinebooth 150).
+
 ### History: when a booth was on
 
 `lib/history.js`, fed by every heartbeat and kept 90 days (hash `photobooth:history`),
