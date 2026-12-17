@@ -887,6 +887,11 @@ function healthCell(h, type, devices) {
   if (recent(h.appCrashes)) warn.push("LumaBooth a planté");
   // Set by the agent on booths (agent >= 1.71.0).
   if (type !== "Station mère" && h.bestPerformance === false) warn.push("pas en mode performances");
+  // The printer's own verdict (agent >= 1.72.0), made for panoramas: perhaps
+  // stricter than for a photo. A hot head is normal after prints: tooltip only.
+  const sensors = asList(devices).map((d) => d?.sensors).filter(Boolean);
+  if (sensors.some((s) => s.verdict?.mediaCold)) warn.push("imprimante : papier trop froid");
+  if (sensors.some((s) => s.verdict?.humid)) warn.push("imprimante : air trop humide");
   if (h.memoryUsed >= limits.memoryFull) warn.push(`mémoire pleine à ${h.memoryUsed} %`);
 
   const events = (label, e) => (e ? `${label} : ${e.count}${e.last ? `, le dernier le ${formatDate(e.last)}` : ""}` : `${label} : non lu`);
@@ -902,7 +907,8 @@ function healthCell(h, type, devices) {
     events("Coupures de courant ou blocages", h.powerLosses),
     events("Erreurs du disque", h.diskErrors),
     events("Plantages de LumaBooth", h.appCrashes),
-    ...asList(devices).filter((d) => d?.sensors).map(({ sensors }) => `Capteurs de l'imprimante (mesures brutes, ni °C ni %) : tête ${sensors.head ?? "?"}, papier ${sensors.media ?? "?"}, humidité ${sensors.humidity || "?"}`),
+    ...sensors.filter((s) => s.verdict).map(({ verdict: v }) => `Avis de l'imprimante sur la température et l'humidité (${v.raw}) : ${[v.headHot && "tête chaude", v.mediaCold && "papier trop froid", v.humid && "air trop humide"].filter(Boolean).join(", ") || "tout va bien"}`),
+    ...sensors.map((s) => `Capteurs de l'imprimante (mesures brutes, ni °C ni %) : tête ${s.head ?? "?"}, papier ${s.media ?? "?"}, humidité ${s.humidity || "?"}`),
     `Relevé le ${formatDate(h.checkedAt)}`,
   ].filter(Boolean).join("\n");
 

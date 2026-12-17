@@ -259,6 +259,13 @@ for (const [processor, expected, processorCores = 4] of [
   ["Intel(R) Core(TM) i5-9300 CPU", "bad", 2], ["AMD Ryzen 7 7840HS w/ Radeon 780M Graphics", "-", 8], ["Intel(R) Core(TM) Ultra 5 125H", "-", 14], ["", "-"],
 ]) same(app.processorBelowSpecs({ processor, processorCores })?.[0] || "-", expected, `processor ${processor}`);
 same(flatten(app.healthCell({ processor: "Intel(R) N95", processorCores: 4, memoryGB: 15.7 }, "Station mère")).trim(), "OK", "specs not asked of the mother station");
+// The printer's own verdict on heat and humidity: a hot head is normal after prints.
+const climate = (verdict) => flatten(app.healthCell({}, "Station mère", [{ sensors: { head: 120, verdict } }])).trim();
+same(climate({ raw: "10001", headHot: true, mediaCold: false, humid: false }), "OK", "a hot head is not a warning");
+same(climate(undefined), "OK", "no verdict (Citizen)");
+for (const [verdict, text] of [[{ humid: true }, "air trop humide"], [{ mediaCold: true }, "papier trop froid"]]) {
+  if (!climate(verdict).includes(text)) throw new Error(`verdict not shown: ${text}`);
+}
 
 // Stolen booth: one message per power-on, again if it moves, tried again while unsent.
 {

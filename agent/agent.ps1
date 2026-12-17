@@ -76,6 +76,7 @@ $DnpSensorInterval = 300
 $DnpNextSensor = Get-Date
 $DnpSensors = @{}
 $DnpSensorRefused = @{}
+$DnpVerdictRefused = @{}
 $DnpToDrain = @{}
 
 # "HDT-0312;MDT-0265;HMD-0041;..." -> its figures, as the printer gives them.
@@ -88,6 +89,28 @@ function ConvertFrom-DnpSensor {
     }
     if (-not ($Values.ContainsKey("HDT") -or $Values.ContainsKey("MDT") -or $Values.ContainsKey("HMD"))) { return $null }
     return [PSCustomObject]@{ head = $Values["HDT"]; media = $Values["MDT"]; humidity = $Values["HMD"]; raw = $Answer; at = (Get-Date).ToUniversalTime().ToString("o") }
+}
+
+# INFO PANORAMA_PRINT: whether the printer would take a panorama, the only
+# judgement it gives on heat and humidity. "00000": yes. Else, from the right:
+# head too hot, media too cold, humidity too high (Gutenprint dnpds40).
+function ConvertFrom-DnpVerdict {
+    param([string]$Answer)
+
+    if ($Answer -notmatch '^\d{5}$') { return $null }
+    return [PSCustomObject]@{
+        raw       = $Answer
+        headHot   = $Answer[4] -ne "0"
+        mediaCold = $Answer[3] -ne "0"
+        humid     = $Answer[2] -ne "0"
+    }
+}
+
+# DS620 from firmware 1.20 on; "DS620 04.31". Not the Citizen CZ-01.
+function Test-DnpVerdict {
+    param([string]$Firmware)
+
+    return $Firmware -match 'DS620\D*(\d+)\.(\d+)' -and ([int]$Matches[1] * 100 + [int]$Matches[2]) -ge 120
 }
 
 try {
@@ -266,6 +289,20 @@ function Get-DnpInfo {
                 $script:DnpSensorRefused[$Path] = $true
                 $script:DnpToDrain[$Path] = $true
                 Write-Log "Printer sensors not read, not asked again: $($_.Exception.Message)"
+            }
+
+            if (-not $script:DnpSensorRefused[$Path] -and -not $script:DnpVerdictRefused[$Path] -and (Test-DnpVerdict "$($Raw['FVER'])")) {
+                try {
+                    $Answer = ([DnpUsb]::Query($Path, "INFO", "PANORAMA_PRINT", 3000) -replace '[\x00\r\n]', '').Trim()
+                    $Verdict = ConvertFrom-DnpVerdict $Answer
+                    if (-not $Verdict) { throw "not understood: '$Answer'" }
+                    $script:DnpSensors[$Path] | Add-Member -NotePropertyName verdict -NotePropertyValue $Verdict
+                }
+                catch {
+                    $script:DnpVerdictRefused[$Path] = $true
+                    $script:DnpToDrain[$Path] = $true
+                    Write-Log "Printer verdict on heat and humidity not read, not asked again: $($_.Exception.Message)"
+                }
             }
         }
 

@@ -152,6 +152,11 @@ tooltip. The Citizen CZ-01 has no humidity sensor (0). What the printer itself f
 abnormal comes as status codes 500, 2500 and 2600.
 A printer that does not answer is not asked again before the agent restarts.
 
+Agent >= 1.72.0, `sensors.verdict`: what a DS620 (firmware >= 1.20) itself thinks of the heat
+and humidity (`INFO PANORAMA_PRINT`: would it take a panorama?). Its limits are not
+documented and may be stricter than for a photo: shown in "Santé PC" only (media too cold,
+air too humid; a hot head in the tooltip), neither on the booth nor by WhatsApp.
+
 ### History: when a booth was on
 
 `lib/history.js`, fed by every heartbeat and kept 90 days (hash `photobooth:history`),
