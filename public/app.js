@@ -972,8 +972,12 @@ function cameraCell(camera, popupShown) {
 function boothRow(booth) {
   const s = booth.status || {};
 
-  const forget = booth.online ? null :
+  const forget = booth.online || booth.stolen ? null :
     el("button", { type: "button", class: "small", onclick: () => forgetBooth(booth.boothId) }, "Retirer");
+  const theft = booth.stolen
+    ? el("button", { type: "button", class: "small", onclick: () => markStolen(booth.boothId, false) }, "Retrouvée")
+    : booth.online ? null
+      : el("button", { type: "button", class: "small", onclick: () => markStolen(booth.boothId, true) }, "Volée");
 
   // State and network in one cell: online, the network used and its quality
   // ("Câble · 27 ms"); offline, "Hors ligne". Offline, everything else is the
@@ -991,7 +995,8 @@ function boothRow(booth) {
     title: booth.online ? "" : `Hors ligne : dernières infos reçues le ${formatDate(booth.receivedAt)}`,
   },
     el("td", { class: "booth" }, booth.boothId,
-      renameState(booth) ? el("div", { class: "hint" }, renameState(booth)) : null),
+      renameState(booth) ? el("div", { class: "hint" }, renameState(booth)) : null,
+      stolenNote(booth.stolen)),
     el("td", {}, typeCell(booth)),
     el("td", { class: "nowrap", title: formatDate(booth.receivedAt) },
       state,
@@ -1003,8 +1008,20 @@ function boothRow(booth) {
       printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
-    el("td", {}, forget),
+    el("td", {}, forget, theft),
   );
+}
+
+// Marked as stolen (lib/stolen-booths.js): where it reported from since then.
+function stolenNote(stolen) {
+  if (!stolen) return null;
+  const seen = asList(stolen.sightings);
+  const line = (s) => [formatDate(s.to), `IP ${s.ip}`, s.network, s.city].filter(Boolean).join(" · ");
+  const mark = badge("Volée", "bad");
+  mark.classList.add("keep");
+  return el("div", { title: seen.length ? seen.slice(-20).reverse().map(line).join("\n") : "Aucune connexion depuis le signalement" },
+    mark,
+    el("div", { class: "hint" }, seen.length ? line(seen.at(-1)) : "pas reconnectée"));
 }
 
 // Stats tab: how many machines of each type.
@@ -1116,6 +1133,22 @@ async function refresh() {
 
   // Not while nobody is looking: coming back to the tab refreshes it.
   if (token && document.visibilityState !== "hidden") timer = setTimeout(refresh, REFRESH_MS);
+}
+
+async function markStolen(boothId, stolen) {
+  if (!confirm(stolen
+    ? `Signaler ${boothId} comme volée ? L'équipe reçoit un WhatsApp dès qu'elle se connecte à internet.`
+    : `${boothId} est retrouvée ? L'alerte s'arrête et ses connexions relevées sont effacées.`)) return;
+  try {
+    await api(`/api/booths?id=${encodeURIComponent(boothId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stolen }),
+    });
+  } catch (error) {
+    showError(error.message);
+  }
+  refresh();
 }
 
 async function forgetBooth(boothId) {

@@ -4,6 +4,7 @@
 // Usage: node scripts/check-dashboard.mjs
 import { readFileSync } from "node:fs";
 import { nextHistory } from "../lib/history.js";
+import { nextSighting, stolenVariables } from "../lib/stolen-booths.js";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 
@@ -122,7 +123,7 @@ const booths = {
         ],
       },
     },
-    { boothId: "OFFLINE-OLD", type: "Signature", online: false, ageSeconds: 9000, receivedAt: now,
+    { boothId: "OFFLINE-OLD", type: "Signature", stolen: { since: now, sightings: [{ from: now, to: now, ip: "203.0.113.7", city: "Lille", network: "Livebox-TEST" }] }, online: false, ageSeconds: 9000, receivedAt: now,
       status: { agentVersion: "1.2.0", printerAlert: "camera", camera: { expected: "ZV-1F", present: [], ok: false }, software: [], internet: false, spooler: "Stopped", printers: [],
         autoLogon: { enabled: false, domainOk: true, unattended: { unattended: true, delaySeconds: 42, source: "boot", checkedAt: now } } } },
     { boothId: "NO-STATUS", online: false, ageSeconds: null, receivedAt: null, status: null },
@@ -194,7 +195,7 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 const late = [];
@@ -243,6 +244,23 @@ same(problemsOf({ segments: [[0, 500, 0], [500, 900, 1], [900, 5000, 0]], errors
 same(String([app.median([5, 1, 9]), app.median([4, 2])]), "5,3", "median");
 same(states([[1, 9, 0]], 3000, 7000, 0), "on 3000-7000", "intervals cut to the window");
 same(states([], 0, 5000, 9000), "unknown 0-5000", "intervals before the recording");
+
+// Stolen booth: one message per power-on, again if it moves, tried again while unsent.
+{
+  const when = (minutes) => new Date(Date.UTC(2026, 11, 17, 14, minutes)).toISOString();
+  let record = { since: when(0), sightings: [] };
+  const told = [];
+  const hear = (minutes, ip, sent = true) => {
+    const step = nextSighting(record, { ip, city: "Lille", country: "FR" }, { name: "Box", type: "wifi" }, when(minutes));
+    record = step.notify && sent ? { ...step.record, pending: false, notifiedAt: when(minutes) } : step.record;
+    if (step.notify) told.push(minutes);
+  };
+  hear(1, "a", false); hear(2, "a"); hear(7, "a"); hear(12, "b"); hear(17, "b"); hear(40, "b"); hear(45, "b"); hear(50, "b"); hear(60, "b"); hear(70, "b"); hear(75, "c");
+  same(told.join(), "1,2,40,75", "stolen booth messages");
+  same(record.sightings.map((s) => s.ip).join(), "a,b,b,c", "stolen booth connections");
+  same(stolenVariables({ boothId: "X-1", type: "Signature", sighting: record.sightings.at(-1) })[1],
+    "Photobooth X-1 (Signature) : BORNE VOLÉE, ELLE VIENT DE SE CONNECTER - Le 17/12 16:15 - Réseau « Box » (Wi-Fi) - Adresse IP c, vers Lille (approximatif)", "stolen booth message");
+}
 
 // What the server remembers, heartbeat after heartbeat (lib/history.js).
 const at = (minutes) => new Date(Date.UTC(2026, 11, 10, 12, minutes)).toISOString();

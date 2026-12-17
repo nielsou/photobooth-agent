@@ -1,9 +1,9 @@
 import { authorizeDashboard } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
 import { BOOTH_TYPES, DNP_CODES, BRIGHTNESS_RANGE } from "../lib/printer-alerts.js";
-import { missingAlertSettings } from "../lib/booth-alerts.js";
+import { missingAlertSettings, referentsEnding } from "../lib/booth-alerts.js";
 import { getChromeHead } from "../lib/chrome.js";
-import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename, getHistories } from "../lib/store.js";
+import { listBoothStatuses, deleteBooth, getBoothTypes, assignBoothType, listDnpCodesSeen, getSmartFlashOff, setSmartFlash, getLightsSettings, setLightsSettings, getRenames, setRename, getHistories, getStolenBooths, setStolen } from "../lib/store.js";
 
 // Windows computer name: 1 to 15 letters, digits or hyphens, not only digits.
 const COMPUTER_NAME_PATTERN = /^(?=.*[A-Z-])[A-Z0-9-]{1,15}$/;
@@ -33,11 +33,12 @@ export async function GET(request) {
   let renames;
   let chromeHead;
   let histories;
+  let stolen;
   try {
     const denied = await authorizeDashboard(request);
     if (denied) return denied;
 
-    [records, types, codesSeen, smartFlashOff, lightsSettings, renames, chromeHead, histories] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames(), getChromeHead(), getHistories()]);
+    [records, types, codesSeen, smartFlashOff, lightsSettings, renames, chromeHead, histories, stolen] = await Promise.all([listBoothStatuses(), getBoothTypes(), listDnpCodesSeen(), getSmartFlashOff(), getLightsSettings(), getRenames(), getChromeHead(), getHistories(), getStolenBooths()]);
   } catch (error) {
     console.error(error);
     return json({ error: "Storage unavailable" }, 503);
@@ -56,6 +57,7 @@ export async function GET(request) {
         smartFlash: !(record.boothId in smartFlashOff),
         lightsSettings: lightsSettings[record.boothId] || null,
         rename: renames[record.boothId] || null,
+        stolen: stolen[record.boothId] || null,
         printerSince: histories[record.boothId]?.printer || null,
         ageSeconds,
         online: ageSeconds !== null && ageSeconds <= OFFLINE_AFTER_SECONDS,
@@ -99,6 +101,8 @@ export async function DELETE(request) {
 
 // PATCH /api/booths?id=<boothId>  body: { "type": "Signature" }, { "smartFlash": false }
 //   or { "lightsMin": 9, "lightsMax": 80 } or { "rename": "PHOTOBOOTH-27" } (null cancels)
+//   or { "stolen": true, "tell": ["1234"] } (false: found again; tell: last 4
+//   digits of the referents to tell, all of them without it)
 // Authorization: Bearer <DASHBOARD_TOKEN>
 // Assigns a type to a booth that has none. Once set, it cannot be changed
 // from the dashboard (fix mistakes directly in Redis). Smart Flash can be
@@ -150,6 +154,15 @@ export async function PATCH(request) {
       }
       await setLightsSettings(boothId, min, max);
       return json({ ok: true, boothId, lightsMin: min, lightsMax: max });
+    }
+
+    if (typeof body?.stolen === "boolean") {
+      const tell = Array.isArray(body.tell) && body.tell.length ? body.tell.map(String) : null;
+      if (tell && !tell.every((digits) => /^\d{4}$/.test(digits) && referentsEnding([digits]).length === 1)) {
+        return json({ error: "Destinataires : les 4 derniers chiffres de numéros de référents." }, 400);
+      }
+      await setStolen(boothId, body.stolen, tell);
+      return json({ ok: true, boothId, stolen: body.stolen, told: tell ? tell.length : null });
     }
 
     if (typeof body?.smartFlash === "boolean") {

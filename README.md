@@ -160,6 +160,15 @@ than 10 min after it was last seen. One number refusing the
 message does not stop the others; all of them refusing is retried at the next
 heartbeat, five times.
 
+**Stolen booth** (`lib/stolen-booths.js`): "Volée" on an offline booth's row marks it. From
+then on the same people get a message as soon as it reports: at each power-on, and when its
+address changes (30 min apart at least). Its internet address, network name and times are
+kept in Redis (hash `photobooth:stolen`, the last 200 connections, listed over its badge),
+until "Retrouvée" erases them. Nothing is seen while the booth has no internet or once its
+Windows is wiped. Its other alerts are not sent meanwhile. Nothing sent
+to the booth tells it is marked. `PATCH /api/booths` takes `tell`, the last 4 digits of the
+referents to tell; the dashboard's button tells them all.
+
 It goes to a fixed list, not to the driver of the event: finding them means reading the
 Prod sheet from the server, which is a Google service account, its key and a Sheets
 client for a name. The referents know which booth is where.
