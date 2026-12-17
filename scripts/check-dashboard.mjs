@@ -98,6 +98,10 @@ const booths = {
           ],
           adapters: [{ name: "Intel(R) UHD Graphics", status: "OK" }, { name: "Parsec Virtual Display Adapter", status: "OK" }],
         },
+        health: { checkedAt: now, bootedAt: now, processor: "Test CPU", processorLoad: 12, memoryGB: 15.7, memoryUsed: 93, diskGB: 476, diskFreeGB: 3.2,
+          disks: [{ name: "SSD", health: "Healthy", temperature: 41, wear: 80, powerOnHours: 1200 }],
+          blueScreens: { count: 1, last: new Date(Date.parse(now) - 86400000).toISOString() }, powerLosses: { count: 4, last: now },
+          diskErrors: null, appCrashes: { count: 1, last: "2026-01-02T10:00:00.000Z" } },
         kiosk: { appliedAt: now, done: ["power", "oobe", "scaling", "users"], errors: ["shortcuts: boom"], shortcutsFixed: 1, autoLogon: "booth" },
         autoLogon: { enabled: false, user: null, domain: null, registryPwd: false, domainOk: true,
           unattended: { unattended: false, delaySeconds: null, source: "power-on", checkedAt: now } },
@@ -115,7 +119,7 @@ const booths = {
         startScreenVideo: { app: "dslrBooth", targets: [{ app: "dslrBooth", path: "C:/booth/x.mp4", ok: false, error: "in use" }] },
         eventSettings: { settings: ["IsShowTemplateDuringLiveViewEnabled=true", "NotIsShowTemplateDuringLiveViewEnabled=false", "LiveViewStartScreen=true"], events: 42, ok: 41, fixed: 12, failed: [{ file: "x.lcfg", error: "in use" }] },
         stickerPacks: { packs: ["noel 80"], events: 7, filled: 160, missing: ["logo-client.png"], failed: [] },
-        dnpDevices: [{ statusCode: 1300, mediaRemaining: 12 }],
+        dnpDevices: [{ statusCode: 1300, mediaRemaining: 12, sensors: { head: 31, media: 26, humidity: 41, raw: "HDT-031;MDT-026;HMD-041", at: now } }],
         printers: [
           printer({ dnp: { mediaRemaining: 12, statusCode: 1300, errors: [] }, queueJobs: 2, oldestJobSeconds: 300,
             jobs: [{ document: "a.jpg", status: "Printing", pagesPrinted: 0, totalPages: 1 }] }),
@@ -124,7 +128,7 @@ const booths = {
       },
     },
     { boothId: "OFFLINE-OLD", type: "Signature", stolen: { since: now, sightings: [{ from: now, to: now, ip: "203.0.113.7", city: "Lille", network: "Livebox-TEST" }] }, online: false, ageSeconds: 9000, receivedAt: now,
-      status: { agentVersion: "1.2.0", printerAlert: "camera", camera: { expected: "ZV-1F", present: [], ok: false }, software: [], internet: false, spooler: "Stopped", printers: [],
+      status: { agentVersion: "1.2.0", health: { checkedAt: now, memoryUsed: 40, diskFreeGB: 200, diskGB: 476, disks: { name: "SSD", health: "Healthy", wear: 0 } }, printerAlert: "camera", camera: { expected: "ZV-1F", present: [], ok: false }, software: [], internet: false, spooler: "Stopped", printers: [],
         autoLogon: { enabled: false, domainOk: true, unattended: { unattended: true, delaySeconds: 42, source: "boot", checkedAt: now } } } },
     { boothId: "NO-STATUS", online: false, ageSeconds: null, receivedAt: null, status: null },
   ],
@@ -181,7 +185,7 @@ const globals = {
 };
 
 const run = new Function(...Object.keys(globals),
-  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab, setHistoryPeriod: (p) => { historyPeriod = p; } };`);
+  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab, processorBelowSpecs, healthCell, setHistoryPeriod: (p) => { historyPeriod = p; } };`);
 
 const app = run(...Object.values(globals));
 
@@ -195,14 +199,14 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %", "tête 31, papier 26, humidité 41"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 const late = [];
 const collect = (node) => { if (node?.className === "late") late.push(flatten(node)); for (const child of node?.children || []) collect(child); };
 collect(document.getElementById("booths"));
 if (!late.includes("Stickers")) throw new Error(`stickers not in orange: ${late}`);
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable", "Appareil photo non détecté"]) {
+for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable", "Appareil photo non détecté", "LumaBooth a planté"]) {
   if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 
@@ -244,6 +248,15 @@ same(problemsOf({ segments: [[0, 500, 0], [500, 900, 1], [900, 5000, 0]], errors
 same(String([app.median([5, 1, 9]), app.median([4, 2])]), "5,3", "median");
 same(states([[1, 9, 0]], 3000, 7000, 0), "on 3000-7000", "intervals cut to the window");
 same(states([], 0, 5000, 9000), "unknown 0-5000", "intervals before the recording");
+
+// Processors against what LumaBooth asks for.
+for (const [processor, expected, processorCores = 4] of [
+  ["12th Gen Intel(R) Core(TM) i5-12600H", "-", 12], ["11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz", "-"], ["12th Gen Intel(R) Core(TM) i5-1235U", "-", 10],
+  ["Intel(R) Core(TM) i5-9400 CPU @ 2.90GHz", "-", 6], ["Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz", "warn", 6], ["12th Gen Intel(R) Core(TM) i3-1215U", "warn", 6],
+  ["Intel(R) N95", "bad"], ["Intel(R) N100", "bad"], ["Intel(R) Processor N150", "bad"], ["Intel(R) Celeron(R) N5105 @ 2.00GHz", "bad"],
+  ["Intel(R) Core(TM) i5-9300 CPU", "bad", 2], ["AMD Ryzen 7 7840HS w/ Radeon 780M Graphics", "-", 8], ["Intel(R) Core(TM) Ultra 5 125H", "-", 14], ["", "-"],
+]) same(app.processorBelowSpecs({ processor, processorCores })?.[0] || "-", expected, `processor ${processor}`);
+same(flatten(app.healthCell({ processor: "Intel(R) N95", processorCores: 4, memoryGB: 15.7 }, "Station mère")).trim(), "OK", "specs not asked of the mother station");
 
 // Stolen booth: one message per power-on, again if it moves, tried again while unsent.
 {

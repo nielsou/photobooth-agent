@@ -126,6 +126,25 @@ It also says whether to change the paper (`STARTUP_PAPER`): red under 150 prints
 (under 100 on a Cinebooth 150), orange "depending on the number of guests" from 150 to 300
 (not on a Cinebooth 150).
 
+### PC health
+
+Agent >= 1.70.0, `health` in the heartbeat, read every 10 min: room left on the disk, its
+wear and temperature, memory, processor load, and over 30 days the blue screens, power
+losses, disk errors and crashes of LumaBooth / dslrBooth (Windows event logs). The
+"Santé PC" column says OK or only what is wrong; the figures are in the tooltip. On booths
+it also compares the PC with what LumaBooth asks for ([hardware requirements](https://support.lumasoft.co/en/articles/12831588-lumabooth-for-windows-dslrbooth-hardware-requirements):
+Core i5 9th generation or Ryzen 5, four cores, 8 GB; no Celeron, Pentium, Atom, N95).
+Power losses are only told: booths are unplugged all the time. No processor temperature:
+the only one Windows has on these mini PCs is stuck at 20 °C.
+
+### Printer temperature and humidity
+
+Agent >= 1.70.0, `dnpDevices[].sensors`: the printer's own sensors (`INFO SENSOR`, Gutenprint
+dnpds40: HDT head, MDT media, HMD humidity), every 5 min and only from a printer at rest. Sent
+as the printer gives them, the unit is not documented: shown raw on the dashboard until it
+has been read off a few booths. DNP gives 5-35 °C and 35-80 % as the DS620's working range.
+A printer that does not answer is not asked again before the agent restarts.
+
 ### History: when a booth was on
 
 `lib/history.js`, fed by every heartbeat and kept 90 days (hash `photobooth:history`),

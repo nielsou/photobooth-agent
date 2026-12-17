@@ -837,6 +837,77 @@ function displaysCheck(displays) {
   return check(false, text, title);
 }
 
+// What LumaBooth for Windows asks of a PC (support.lumasoft.co, "Hardware
+// Requirements", March 2026): Intel Core i5 9th generation or Ryzen 5, four
+// cores, 8 GB (runs with 4). Atom, Celeron, Pentium, N95 and ARM: too slow.
+// A graphics card of its own is only recommended. Returns [severity, text] or null.
+function processorBelowSpecs(h) {
+  const name = h.processor || "";
+  if (!name) return null;
+  if (/Celeron|Pentium|Atom|Intel.*\bGold\b|Processor N\d|\bN\d{2,3}\b|Snapdragon|Microsoft SQ/i.test(name)) return ["bad", "processeur trop faible pour LumaBooth"];
+  if (h.processorCores < 4) return ["bad", `processeur à ${h.processorCores} cœurs, il en faut 4`];
+  const core = name.match(/\bi([3579])-(\d{4,5})/);
+  // i5-9400: 9th generation, i5-12600H: 12th. i7-1165G7 and i5-1235U: 11th, 12th.
+  const generation = core && (core[2].length === 5 || core[2][0] === "1" ? Number(core[2].slice(0, 2)) : Number(core[2][0]));
+  if ((core && (core[1] === "3" || generation < 9)) || /Ryzen 3\b|Intel.*\bCore.* 3 \d/.test(name)) return ["warn", "processeur sous les specs LumaBooth"];
+  return null;
+}
+
+// "Santé PC" column (agent >= 1.70.0): OK, or only what is wrong; the figures
+// are in the tooltip. Crashes count for a week: older ones are only told.
+const CRASH_DAYS = 7;
+
+function healthCell(h, type) {
+  if (!h) return el("span", { class: "hint", title: "Agent 1.70.0 minimum, relevé 2 min après l'allumage" }, "?");
+  const bad = [];
+  const warn = [];
+  const recent = (events) => Boolean(events?.last) && Date.now() - Date.parse(events.last) < CRASH_DAYS * 86400000;
+  const disks = asList(h.disks);
+
+  // Not a booth: no event runs on it.
+  const below = type === "Station mère" ? null : processorBelowSpecs(h);
+  if (below) (below[0] === "bad" ? bad : warn).push(below[1]);
+  // Windows sees a little less than what is fitted (graphics memory).
+  if (type !== "Station mère" && h.memoryGB < 7) (h.memoryGB < 3.5 ? bad : warn).push(`${Math.round(h.memoryGB)} Go de mémoire, il en faut 8`);
+
+  if (Number.isFinite(h.diskFreeGB)) {
+    if (h.diskFreeGB < 5) bad.push(`disque plein (${h.diskFreeGB} Go libres)`);
+    else if (h.diskFreeGB < 20) warn.push(`${h.diskFreeGB} Go libres sur le disque`);
+  }
+  for (const disk of disks) {
+    if (disk.health && disk.health !== "Healthy") bad.push("disque en mauvais état");
+    if (disk.wear >= 90) bad.push(`disque usé à ${disk.wear} %`);
+    else if (disk.wear >= 75) warn.push(`disque usé à ${disk.wear} %`);
+    if (disk.temperature >= 70) warn.push(`disque à ${disk.temperature} °C`);
+  }
+  if (recent(h.diskErrors)) bad.push("erreurs du disque");
+  if (recent(h.blueScreens)) bad.push("écran bleu");
+  if (recent(h.appCrashes)) warn.push("LumaBooth a planté");
+  if (h.memoryUsed >= 90) warn.push(`mémoire pleine à ${h.memoryUsed} %`);
+
+  const events = (label, e) => (e ? `${label} : ${e.count}${e.last ? `, le dernier le ${formatDate(e.last)}` : ""}` : `${label} : non lu`);
+  const title = [
+    h.processor ? `${h.processor}${h.processorCores ? `, ${h.processorCores} cœurs` : ""}${Number.isFinite(h.processorLoad) ? `, occupé à ${h.processorLoad} %` : ""}` : null,
+    h.memoryGB ? `Mémoire : ${h.memoryUsed} % de ${Math.round(h.memoryGB)} Go` : null,
+    h.diskGB ? `Disque : ${h.diskFreeGB} Go libres sur ${h.diskGB}` : null,
+    ...disks.map((d) => [d.name, d.health === "Healthy" ? "bon état" : d.health, Number.isFinite(d.wear) ? `usé à ${d.wear} %` : null, d.temperature ? `${d.temperature} °C` : null, d.powerOnHours ? `${d.powerOnHours} h de service` : null].filter(Boolean).join(" · ")),
+    h.bestPerformance === false ? "Mode d'alimentation Windows : pas sur « Meilleures performances », que LumaBooth recommande" : null,
+    h.bootedAt ? `Windows démarré le ${formatDate(h.bootedAt)}` : null,
+    "Sur 30 jours :",
+    events("Écrans bleus", h.blueScreens),
+    events("Coupures de courant ou blocages", h.powerLosses),
+    events("Erreurs du disque", h.diskErrors),
+    events("Plantages de LumaBooth", h.appCrashes),
+    `Relevé le ${formatDate(h.checkedAt)}`,
+  ].filter(Boolean).join("\n");
+
+  const line = (ok) => (text) => check(ok, text[0].toUpperCase() + text.slice(1));
+  return el("div", { title },
+    bad.length || warn.length
+      ? el("ul", { class: "checks wrap" }, ...[...new Set(bad)].map(line(false)), ...[...new Set(warn)].map(line("warn")))
+      : badge("OK", "ok"));
+}
+
 // The sticker packs the booth keeps, so that an event does not carry them
 // (agent >= 1.62.0). "missing" are the stickers an event lists
 // that are neither in its folder nor in a pack: empty cells for the guests.
@@ -935,8 +1006,16 @@ const POPUP_LABELS = { camera: "Appareil photo non détecté", finished: "Impres
 
 // Booth-wide printing notes shown above the printers list: Windows print
 // service stopped (nothing prints at all), popup currently on the booth screen.
-function boothPrinterNotes(spooler, popupShown) {
+function boothPrinterNotes(spooler, popupShown, devices) {
   const notes = [];
+
+  // The printer's own sensors (agent >= 1.70.0), as it gives them: nothing
+  // public says in which unit, to be read off the first booths.
+  for (const { sensors } of asList(devices).filter((device) => device?.sensors)) {
+    const values = [["tête", sensors.head], ["papier", sensors.media], ["humidité", sensors.humidity]].filter(([, value]) => Number.isFinite(value));
+    notes.push(el("span", { class: "hint", title: `${sensors.raw}\nRelevé le ${formatDate(sensors.at)}` },
+      `Capteurs (valeurs brutes) : ${values.map(([label, value]) => `${label} ${value}`).join(", ")}`));
+  }
 
   if (spooler && String(spooler).toLowerCase() !== "running") {
     notes.push(el("span", { title: `Service d'impression Windows : ${spooler}` }, badge("Spouleur arrêté", "bad")));
@@ -1004,10 +1083,11 @@ function boothRow(booth) {
     el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings), lightsNote(s.lights, s.arduino)),
     el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
-      boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
+      boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null), s.dnpDevices),
       printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
+    el("td", {}, healthCell(s.health, booth.type)),
     el("td", {}, forget, theft),
   );
 }

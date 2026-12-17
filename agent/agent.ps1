@@ -67,6 +67,29 @@ $DnpReady = $false
 $DnpCache = @()
 $DnpNextQuery = Get-Date
 
+# INFO SENSOR: head and media temperatures, humidity and more, every 5 minutes
+# and only from a printer at rest. A printer that does not answer it is not
+# asked again before the agent restarts, and what it may say too late is thrown
+# away before the next question: read as the answer to MQTY, it would give a
+# false number of prints left.
+$DnpSensorInterval = 300
+$DnpNextSensor = Get-Date
+$DnpSensors = @{}
+$DnpSensorRefused = @{}
+$DnpToDrain = @{}
+
+# "HDT-0312;MDT-0265;HMD-0041;..." -> its figures, as the printer gives them.
+function ConvertFrom-DnpSensor {
+    param([string]$Answer)
+
+    $Values = @{}
+    foreach ($Match in [regex]::Matches($Answer, '([A-Z][A-Z0-9]{2})[-:= ]+(\d+)')) {
+        $Values[$Match.Groups[1].Value] = [int]$Match.Groups[2].Value
+    }
+    if (-not ($Values.ContainsKey("HDT") -or $Values.ContainsKey("MDT") -or $Values.ContainsKey("HMD"))) { return $null }
+    return [PSCustomObject]@{ head = $Values["HDT"]; media = $Values["MDT"]; humidity = $Values["HMD"]; raw = $Answer; at = (Get-Date).ToUniversalTime().ToString("o") }
+}
+
 try {
     Add-Type -ErrorAction Stop -TypeDefinition @"
 using System;
@@ -113,6 +136,22 @@ public static class DnpUsb {
             }
         } finally { SetupDiDestroyDeviceInfoList(set); }
         return paths;
+    }
+
+    // Throws away whatever the printer still had to say.
+    public static int Drain(string path) {
+        SafeFileHandle h = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (h.IsInvalid) return 0;
+        int total = 0;
+        using (var fs = new FileStream(h, FileAccess.ReadWrite, 4096, true)) {
+            var buf = new byte[4096];
+            for (int i = 0; i < 10; i++) {
+                Task<int> t = fs.ReadAsync(buf, 0, buf.Length);
+                if (!t.Wait(300) || t.Result == 0) break;
+                total += t.Result;
+            }
+        }
+        return total;
     }
 
     // Sends "ESC P" + arg1 (6) + arg2 (16) + arg3 (8), space padded, and returns
@@ -164,6 +203,8 @@ function Get-DnpInfo {
     if ($Busy -or (Get-Date) -lt $script:DnpNextQuery) { return $script:DnpCache }
 
     $script:DnpNextQuery = (Get-Date).AddSeconds($DnpQueryInterval)
+    $AskSensors = (Get-Date) -ge $script:DnpNextSensor
+    if ($AskSensors) { $script:DnpNextSensor = (Get-Date).AddSeconds($DnpSensorInterval) }
     $Result = @()
 
     # DNP (1452) and Citizen (1343): Citizen photo printers are DNP-built and
@@ -172,6 +213,11 @@ function Get-DnpInfo {
 
         $Raw = [ordered]@{}
         $Errors = @()
+
+        if ($script:DnpToDrain[$Path]) {
+            try { $null = [DnpUsb]::Drain($Path) } catch { }
+            $script:DnpToDrain.Remove($Path)
+        }
 
         # name, arg1, arg2 ("STATUS" is a command of its own, not an INFO query)
         $Queries = @(
@@ -208,6 +254,21 @@ function Get-DnpInfo {
             $StatusCode = [int]$Raw["STATUS"]
         }
 
+        # Last, so that a missing answer delays nothing else. 0: idle, 900: asleep,
+        # 500 / 510: cooling down.
+        if ($AskSensors -and $StatusCode -in 0, 500, 510, 900 -and $null -ne $Remaining -and -not $script:DnpSensorRefused[$Path]) {
+            try {
+                $Answer = ([DnpUsb]::Query($Path, "INFO", "SENSOR", 3000) -replace '[\x00\r\n]', '').Trim()
+                $script:DnpSensors[$Path] = ConvertFrom-DnpSensor $Answer
+                if (-not $script:DnpSensors[$Path]) { throw "not understood: '$Answer'" }
+            }
+            catch {
+                $script:DnpSensorRefused[$Path] = $true
+                $script:DnpToDrain[$Path] = $true
+                Write-Log "Printer sensors not read, not asked again: $($_.Exception.Message)"
+            }
+        }
+
         $Result += [PSCustomObject]@{
             device         = ($Path -replace '^.*?#(vid_[0-9a-f]{4}&pid_[0-9a-f]{4}).*$', '$1')
             vendor         = $(if ($Path -match 'vid_1343') { "Citizen" } else { "DNP" })
@@ -216,6 +277,7 @@ function Get-DnpInfo {
             media          = $Raw["MEDIA"]
             serial         = $Raw["SERIAL_NUMBER"]
             firmware       = $Raw["FVER"]
+            sensors        = $script:DnpSensors[$Path]
             raw            = [PSCustomObject]$Raw
             errors         = $Errors
         }
@@ -560,6 +622,7 @@ function Get-AgentStatus {
         accounts          = @(try { Get-LocalAccounts } catch { @() })
         hardware          = $(try { Get-HardwareInfo } catch { $null })
         displays          = $(try { Get-DisplayInfo } catch { $null })
+        health            = $(try { Get-PcHealth } catch { Write-Log "PC health error: $($_.Exception.Message)"; $null })
         software          = $(try { Get-BoothSoftware } catch { Write-Log "Software check error: $($_.Exception.Message)"; $null })
         spooler           = $SpoolerStatus
         printers          = $PrinterList
@@ -3514,6 +3577,89 @@ function Get-HardwareInfo {
         source          = $Source
     }
     return $script:HardwareInfo
+}
+
+# --------------------------------------------------
+# PC HEALTH
+# --------------------------------------------------
+
+# Disk (room left, wear, temperature), memory, processor, and what went wrong
+# in the last 30 days: blue screens, sudden power losses, disk errors, crashes
+# of the booth software. Read only, every 10 minutes (a few seconds of work);
+# the first time 2 minutes after the agent starts, so as not to slow down a
+# booth being switched on. No processor temperature: Windows only has the
+# motherboard's ACPI zone, stuck at 20 degrees C on the mini PCs.
+$PcHealth = $null
+$NextHealthCheck = (Get-Date).AddMinutes(2)
+
+# How many events, and the last one. null: could not be read (not "none").
+function Get-EventSummary {
+    param([hashtable]$Filter, [scriptblock]$Where = { $true })
+
+    $Filter.StartTime = (Get-Date).AddDays(-30)
+    try { $Events = @(Get-WinEvent -FilterHashtable $Filter -MaxEvents 500 -ErrorAction Stop | Where-Object $Where) }
+    catch {
+        if ("$($_.FullyQualifiedErrorId)" -notmatch '^NoMatchingEventsFound') { return $null }
+        $Events = @()
+    }
+    $Last = $(if ($Events.Count) { $Events[0].TimeCreated.ToUniversalTime().ToString("o") } else { $null })
+    return [PSCustomObject]@{ count = $Events.Count; last = $Last }
+}
+
+function Get-PcHealth {
+    if ((Get-Date) -lt $script:NextHealthCheck) { return $script:PcHealth }
+    $script:NextHealthCheck = (Get-Date).AddMinutes(10)
+
+    $Volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction SilentlyContinue
+    $Os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $Processor = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+
+    $Disks = @()
+    try {
+        foreach ($Disk in @(Get-PhysicalDisk -ErrorAction Stop | Where-Object { $_.BusType -ne "USB" })) {
+            $Counter = $Disk | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+            $Disks += [PSCustomObject]@{
+                name         = "$($Disk.FriendlyName)".Trim()
+                health       = "$($Disk.HealthStatus)"
+                # 0 = not given by the disk
+                temperature  = $(if ($Counter.Temperature) { [int]$Counter.Temperature } else { $null })
+                # Share of its life already used, in percent
+                wear         = $(if ($null -ne $Counter.Wear) { [int]$Counter.Wear } else { $null })
+                powerOnHours = $(if ($Counter.PowerOnHours) { [int64]$Counter.PowerOnHours } else { $null })
+            }
+        }
+    }
+    catch { Write-Log "Disk health error: $($_.Exception.Message)" }
+
+    # LumaBooth asks for the "Best performance" power mode: the slider of the
+    # Windows settings (overlay), or a high performance plan. null: unknown plan.
+    $Power = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes" -ErrorAction SilentlyContinue
+    $BestPerformance = $null
+    if ("$($Power.ActiveOverlayAcPowerScheme)" -eq "ded574b5-45a0-4f42-8737-46345c09c238") { $BestPerformance = $true }
+    elseif ("$($Power.ActivePowerScheme)" -match "^(8c5e7fda|e9a42b02)-") { $BestPerformance = $true }
+    elseif ("$($Power.ActivePowerScheme)" -match "^(381b4222|a1841308)-") { $BestPerformance = $false }
+
+    $script:PcHealth = [PSCustomObject]@{
+        checkedAt     = (Get-Date).ToUniversalTime().ToString("o")
+        bootedAt      = $(if ($Os) { $Os.LastBootUpTime.ToUniversalTime().ToString("o") } else { $null })
+        processor     = "$($Processor.Name)".Trim()
+        processorCores = $Processor.NumberOfCores
+        processorLoad = $Processor.LoadPercentage
+        bestPerformance = $BestPerformance
+        memoryGB      = $(if ($Os) { [math]::Round($Os.TotalVisibleMemorySize / 1MB, 1) } else { $null })
+        memoryUsed    = $(if ($Os.TotalVisibleMemorySize) { [int](100 * (1 - $Os.FreePhysicalMemory / $Os.TotalVisibleMemorySize)) } else { $null })
+        diskGB        = $(if ($Volume.Size) { [int]($Volume.Size / 1GB) } else { $null })
+        diskFreeGB    = $(if ($Volume.Size) { [math]::Round($Volume.FreeSpace / 1GB, 1) } else { $null })
+        disks         = $Disks
+        # Kernel-Power 41: Windows did not shut down properly. With a stop code
+        # it is a blue screen, without one the power was cut or the PC froze.
+        blueScreens   = Get-EventSummary @{ LogName = "System"; ProviderName = "Microsoft-Windows-Kernel-Power"; Id = 41 } { $_.Properties[0].Value -ne 0 }
+        powerLosses   = Get-EventSummary @{ LogName = "System"; ProviderName = "Microsoft-Windows-Kernel-Power"; Id = 41 } { $_.Properties[0].Value -eq 0 }
+        diskErrors    = Get-EventSummary @{ LogName = "System"; ProviderName = "disk", "Microsoft-Windows-Ntfs"; Id = 7, 55 }
+        # 1000: crashed, 1002: stopped responding
+        appCrashes    = Get-EventSummary @{ LogName = "Application"; ProviderName = "Application Error", "Application Hang"; Id = 1000, 1002 } { "$($_.Properties[0].Value)" -match '^(LumaBooth|dslrBooth)' }
+    }
+    return $script:PcHealth
 }
 
 # --------------------------------------------------
