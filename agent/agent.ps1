@@ -1177,6 +1177,8 @@ function Find-PrinterAlert {
                 # (a "ribbon end" with paper left is a broken ribbon; at 0 the
                 # kit is finished and the next alert listing the code shows).
                 if ($Alert.withPrintsLeft -and -not ($Device.mediaRemaining -gt 0)) { continue }
+                # maxLeft: the end of the kit, not a ribbon broken well before it.
+                if ($null -ne $Alert.maxLeft -and $Device.mediaRemaining -gt $Alert.maxLeft) { continue }
                 return @{ Alert = $Alert; Device = $Device }
             }
         }

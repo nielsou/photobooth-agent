@@ -105,6 +105,11 @@ procéder au changement du papier", or on Cinebooth 150, whose paper is not
 reloaded, "vous pourrez toujours faire des photos numériques"). At 0 the usual
 paper popup opens in full; any printer error takes precedence.
 
+Cinebooth 150: the end of the kit (1100 or 1200) is no problem, only the badge "Impressions
+terminées". Agent >= 1.73.0: with more than 9 prints left (`maxLeft`) the paper or the ribbon
+is broken, and "Problème de papier ou de ruban" shows instead of telling the guests that all
+their prints are used up.
+
 ### Panel at power-on
 
 Booths only, agent >= 1.69.0: once per power-on (Windows start, or resume after > 10 min
