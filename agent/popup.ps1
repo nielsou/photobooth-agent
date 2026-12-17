@@ -128,6 +128,7 @@ $Badge = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader 
         <TextBlock x:Name="BoothText" FontSize="20" Foreground="#5F5E5A" Margin="0,0,0,4"/>
         <TextBlock x:Name="HeadlineText" FontSize="40" FontWeight="SemiBold" Foreground="#1B1F24" Margin="0,0,0,18"/>
         <StackPanel x:Name="ItemsPanel"/>
+        <WrapPanel x:Name="GaugesPanel" Margin="0,16,-20,0"/>
         <Grid Margin="0,26,0,0">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
@@ -222,6 +223,81 @@ function New-StartupLine {
     return $Grid
 }
 
+# A small graph: the value, a bar cut in zones (good in green), a marker where
+# the booth stands and the limits under it.
+function New-StartupGauge {
+    param($Gauge)
+
+    $Width = 178.0
+    $Colors = @{ ok = "#8FD3A8"; warn = "#F6CE7E"; bad = "#F1A59E" }
+    $Range = [double]$Gauge.max - [double]$Gauge.min
+    $ToX = { param($Value) $Width * [Math]::Max(0.0, [Math]::Min(1.0, ([double]$Value - [double]$Gauge.min) / $Range)) }
+
+    $Canvas = New-Object Windows.Controls.Canvas
+    $Canvas.Width = $Width
+    $Canvas.Height = 46
+    $Put = {
+        param($Element, [double]$Left, [double]$Top)
+        [Windows.Controls.Canvas]::SetLeft($Element, $Left)
+        [Windows.Controls.Canvas]::SetTop($Element, $Top)
+        $Canvas.Children.Add($Element) | Out-Null
+    }
+
+    $From = 0.0
+    $Zones = @($Gauge.zones)
+    for ($i = 0; $i -lt $Zones.Count; $i++) {
+        $To = & $ToX $Zones[$i].to
+        $Last = $i -eq $Zones.Count - 1
+        $Bar = New-Object Windows.Controls.Border
+        # 2 px left between two zones.
+        $Bar.Width = [Math]::Max(1.0, $To - $From - $(if ($Last) { 0 } else { 2 }))
+        $Bar.Height = 10
+        $Bar.Background = Get-Color $Colors["$($Zones[$i].state)"]
+        $Left = $(if ($i -eq 0) { 4 } else { 0 })
+        $Right = $(if ($Last) { 4 } else { 0 })
+        $Bar.CornerRadius = New-Object Windows.CornerRadius $Left, $Right, $Right, $Left
+        & $Put $Bar $From 10
+
+        if (-not $Last) {
+            $Limit = New-Object Windows.Controls.TextBlock
+            $Limit.Text = "$($Zones[$i].to)"
+            $Limit.FontSize = 13
+            $Limit.Foreground = Get-Color "#5F5E5A"
+            $Limit.Width = 40
+            $Limit.TextAlignment = "Center"
+            # Two limits too close to each other: only the second one is written.
+            $Close = $i + 1 -lt $Zones.Count - 1 -and ((& $ToX $Zones[$i + 1].to) - $To) -lt 24
+            if (-not $Close) { & $Put $Limit ([Math]::Max(-12.0, [Math]::Min($Width - 28, $To - 21))) 26 }
+        }
+        $From = $To
+    }
+
+    $Marker = New-Object Windows.Controls.Border
+    $Marker.Width = 8
+    $Marker.Height = 26
+    $Marker.CornerRadius = New-Object Windows.CornerRadius 4
+    $Marker.Background = Get-Color "#1B1F24"
+    $Marker.BorderBrush = Get-Color "#FFFFFF"
+    $Marker.BorderThickness = New-Object Windows.Thickness 1.5
+    & $Put $Marker ([Math]::Max(0.0, [Math]::Min($Width - 8, (& $ToX $Gauge.number) - 4))) 2
+
+    $Label = New-Object Windows.Controls.TextBlock
+    $Label.Text = "$($Gauge.label)"
+    $Label.FontSize = 16
+    $Label.Foreground = Get-Color "#5F5E5A"
+    $Value = New-Object Windows.Controls.TextBlock
+    $Value.Text = "$($Gauge.value)$(if ($Gauge.state -eq "bad") { " !" })"
+    $Value.FontSize = 28
+    $Value.FontWeight = "SemiBold"
+    $Value.Foreground = Get-Color $(if ($Gauge.state -eq "bad") { "#B42318" } else { "#1B1F24" })
+
+    $Tile = New-Object Windows.Controls.StackPanel
+    $Tile.Width = $Width
+    $Tile.Margin = New-Object Windows.Thickness 0, 8, 20, 0
+    foreach ($Part in $Label, $Value, $Canvas) { $Tile.Children.Add($Part) | Out-Null }
+    return $Tile
+}
+
 function Close-Startup {
     if ($Startup.Id) {
         $Startup.ClosedId = $Startup.Id
@@ -270,6 +346,10 @@ function Update-Startup {
         $Lines = $StartupWindow.FindName("ItemsPanel").Children
         $Lines.Clear()
         foreach ($Item in @($Panel.items)) { $Lines.Add((New-StartupLine -Item $Item)) | Out-Null }
+        # A graph that cannot be drawn must not cost the panel its lines.
+        $Graphs = $StartupWindow.FindName("GaugesPanel").Children
+        $Graphs.Clear()
+        foreach ($Gauge in @($Panel.gauges | Where-Object { $_ })) { try { $Graphs.Add((New-StartupGauge -Gauge $Gauge)) | Out-Null } catch { } }
     }
 
     # Closes alone: a booth restarted during an event must not stay behind it.

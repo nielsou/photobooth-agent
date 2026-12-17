@@ -966,7 +966,7 @@ function Update-BoothConfig {
 
     # Kept on disk: the panel must also show at a power-on without internet.
     $script:StartupConfig = $Body.startupCheck
-    if ($StartupConfig) { $StartupConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupConfigFile -Encoding UTF8 }
+    if ($StartupConfig) { $StartupConfig | ConvertTo-Json -Depth 6 | Set-Content -Path $StartupConfigFile -Encoding UTF8 }
     else { Remove-Item $StartupConfigFile -Force -ErrorAction SilentlyContinue }
 
     # One QR code image per alert, next to the config (readable by the helper).
@@ -3096,6 +3096,55 @@ function Get-StartupPrinter {
     return New-StartupState "ok" "ok" -Count $Left
 }
 
+# What is wrong with the PC, worst first: @{ bad; texts = @(@(text id, number)) }.
+# Same limits as the dashboard (HEALTH_LIMITS). A processor too weak for
+# LumaBooth is left to the dashboard: nothing to do about it on the spot.
+function Get-HealthProblems {
+    param($Health, $Limits)
+
+    $Bad = @()
+    $Warn = @()
+    $Recent = { param($Events) $Events.last -and ((Get-Date).ToUniversalTime() - [datetime]::Parse($Events.last, $null, "RoundtripKind").ToUniversalTime()).TotalDays -lt $Limits.crashDays }
+
+    if ($null -ne $Health.diskFreeGB) {
+        if ($Health.diskFreeGB -lt $Limits.diskFreeBad) { $Bad += , @("diskFull", [math]::Round($Health.diskFreeGB)) }
+        elseif ($Health.diskFreeGB -lt $Limits.diskFreeWarn) { $Warn += , @("diskLow", [math]::Round($Health.diskFreeGB)) }
+    }
+    foreach ($Disk in @($Health.disks | Where-Object { $_ })) {
+        if ($Disk.health -and $Disk.health -ne "Healthy") { $Bad += , @("diskSick", $null) }
+        if ($Disk.wear -ge $Limits.wearBad) { $Bad += , @("diskWorn", $Disk.wear) }
+        elseif ($Disk.wear -ge $Limits.wearWarn) { $Warn += , @("diskWorn", $Disk.wear) }
+        if ($Disk.temperature -ge $Limits.diskHot) { $Warn += , @("diskHot", $Disk.temperature) }
+    }
+    if (& $Recent $Health.blueScreens) { $Bad += , @("blueScreen", $null) }
+    if (& $Recent $Health.diskErrors) { $Bad += , @("diskSick", $null) }
+    if (& $Recent $Health.appCrashes) { $Warn += , @("appCrash", $null) }
+    if ($Health.memoryUsed -ge $Limits.memoryFull) { $Warn += , @("memory", $Health.memoryUsed) }
+    return @{ bad = $Bad.Count -gt 0; texts = @($Bad) + @($Warn) }
+}
+
+# The graphs of the panel: what is known now, and where it falls.
+function Get-StartupGauges {
+    $Health = $script:PcHealth
+    $Printer = @($script:DnpCache | Where-Object { $null -ne $_.mediaRemaining }) | Select-Object -First 1
+    $Values = @{
+        prints          = $Printer.mediaRemaining
+        disk            = $(if ($null -ne $Health.diskFreeGB) { [math]::Round($Health.diskFreeGB) } else { $null })
+        memory          = $Health.memoryUsed
+        diskTemperature = (@($Health.disks | Where-Object { $_.temperature }) | Sort-Object temperature -Descending | Select-Object -First 1).temperature
+    }
+    foreach ($Gauge in @($script:StartupConfig.gauges | Where-Object { $_ })) {
+        $Value = $Values["$($Gauge.id)"]
+        if ($null -eq $Value) { continue }
+        $Zone = @($Gauge.zones | Where-Object { $Value -lt $_.to }) | Select-Object -First 1
+        if (-not $Zone) { $Zone = @($Gauge.zones)[-1] }
+        [PSCustomObject]@{
+            label = $Gauge.label; value = "$($Gauge.value)".Replace("{n}", "$Value"); state = $Zone.state
+            number = $Value; min = $Gauge.min; max = $Gauge.max; zones = @($Gauge.zones)
+        }
+    }
+}
+
 function Get-StartupState {
     param([string]$Id)
 
@@ -3132,6 +3181,18 @@ function Get-StartupState {
             if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(dslrBooth|LumaBooth)' }) { return New-StartupState "ok" "ok" }
             return New-StartupState "bad" "missing" -Settling
         }
+        "pc" {
+            $Health = Get-PcHealth
+            if (-not $Health) { return $null }
+            $Found = Get-HealthProblems -Health $Health -Limits $script:StartupConfig.health
+            if ($Found.texts.Count -eq 0) { return New-StartupState "ok" "ok" }
+            $Texts = @($script:StartupConfig.items | Where-Object { $_.id -eq "pc" })[0]
+            $Said = @($Found.texts | ForEach-Object { "$($Texts."$($_[0])")".Replace("{n}", "$($_[1])") } | Select-Object -Unique)
+            # A sentence: only the first one keeps its capital.
+            $Label = $Said[0]
+            foreach ($More in @($Said | Select-Object -Skip 1)) { $Label += ", $(if ($More -match '^LumaBooth') { $More } else { $More.Substring(0, 1).ToLower() + $More.Substring(1) })" }
+            return New-StartupState $(if ($Found.bad) { "bad" } else { "warn" }) "problem" -Label $Label
+        }
     }
     return $null
 }
@@ -3143,6 +3204,7 @@ function ConvertTo-StartupPanel {
     $Config = $script:StartupConfig
     $Items = @(foreach ($Item in @($Config.items | Where-Object { $_ })) {
         $Found = $States[$Item.id]
+        if ($Found.state -eq "skip") { continue }
         $Delay = if ($Item.id -eq "software") { $script:StartupSoftwareSettling } else { $script:StartupSettling }
 
         if (-not $Found -or ($Found.settling -and $Elapsed -lt $Delay)) {
@@ -3171,6 +3233,7 @@ function ConvertTo-StartupPanel {
         state      = $State
         headline   = $Headline
         items      = $Items
+        gauges     = @(Get-StartupGauges)
         checked    = "$($Config.checked)".Replace("{time}", (Get-Date -Format "HH:mm:ss"))
         closing    = $Config.closing
         button     = $Config.button
@@ -3187,7 +3250,7 @@ function Start-StartupCheck {
 
     $Id = (Get-Date).ToUniversalTime().ToString("o")
     $script:StartupCheck = @{ id = $Id; offset = 0; watch = [Diagnostics.Stopwatch]::StartNew(); next = Get-Date; headline = "" }
-    ConvertTo-StartupPanel -Id $Id -Elapsed 0 -States @{} | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupFile -Encoding UTF8
+    ConvertTo-StartupPanel -Id $Id -Elapsed 0 -States @{} | ConvertTo-Json -Depth 6 | Set-Content -Path $StartupFile -Encoding UTF8
     Write-Log "Power-on panel: started"
 }
 
@@ -3223,11 +3286,16 @@ function Step-StartupCheck {
         $States = @{}
         foreach ($Item in @($script:StartupConfig.items | Where-Object { $_ })) {
             try { $States[$Item.id] = Get-StartupState -Id $Item.id }
-            catch { Write-Log "Power-on panel, $($Item.id): $($_.Exception.Message)" }
+            catch {
+                Write-Log "Power-on panel, $($Item.id): $($_.Exception.Message)"
+                # Told nowhere else on site: a PC that cannot be checked must not
+                # keep the panel waiting.
+                if ($Item.id -eq "pc") { $States[$Item.id] = New-StartupState "skip" "" }
+            }
         }
 
         $Panel = ConvertTo-StartupPanel -Id $Check.id -Elapsed $Elapsed -States $States
-        $Panel | ConvertTo-Json -Depth 5 | Set-Content -Path $StartupFile -Encoding UTF8 -ErrorAction Stop
+        $Panel | ConvertTo-Json -Depth 6 | Set-Content -Path $StartupFile -Encoding UTF8 -ErrorAction Stop
 
         $Summary = ($Panel.items | ForEach-Object { "$($_.id) $($_.state)" }) -join ", "
         if ($Summary -ne $Check.headline) {
@@ -3586,11 +3654,11 @@ function Get-HardwareInfo {
 # Disk (room left, wear, temperature), memory, processor, and what went wrong
 # in the last 30 days: blue screens, sudden power losses, disk errors, crashes
 # of the booth software. Read only, every 10 minutes (a few seconds of work);
-# the first time 2 minutes after the agent starts, so as not to slow down a
+# the first time 45 seconds after the agent starts, so as not to slow down a
 # booth being switched on. No processor temperature: Windows only has the
 # motherboard's ACPI zone, stuck at 20 degrees C on the mini PCs.
 $PcHealth = $null
-$NextHealthCheck = (Get-Date).AddMinutes(2)
+$NextHealthCheck = (Get-Date).AddSeconds(45)
 
 # How many events, and the last one. null: could not be read (not "none").
 function Get-EventSummary {
@@ -3604,6 +3672,36 @@ function Get-EventSummary {
     }
     $Last = $(if ($Events.Count) { $Events[0].TimeCreated.ToUniversalTime().ToString("o") } else { $null })
     return [PSCustomObject]@{ count = $Events.Count; last = $Last }
+}
+
+# LumaBooth asks for the "Best performance" power mode: the one of the Windows
+# settings (an overlay on the balanced plan), or a high performance plan.
+# null: a plan we do not know.
+function Test-BestPerformance {
+    $Power = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes" -ErrorAction SilentlyContinue
+    if ("$($Power.ActivePowerScheme)" -match "^(8c5e7fda|e9a42b02)-") { return $true }
+    if ("$($Power.ActivePowerScheme)" -notmatch "^(381b4222|a1841308)-") { return $null }
+    return "$($Power.ActivePowerScheme)" -match "^381b4222-" -and "$($Power.ActiveOverlayAcPowerScheme)" -eq "ded574b5-45a0-4f42-8737-46345c09c238"
+}
+
+# Booths only (Set-KioskSettings). The overlay first, as the Windows settings
+# do; the high performance plan on a PC that has no such mode.
+function Set-BestPerformance {
+    if ((Test-BestPerformance) -eq $true) { return "already" }
+
+    & powercfg.exe /setactive 381b4222-f694-41f0-9685-ff5bb260df2e 2>$null | Out-Null
+    & powercfg.exe /overlaysetactive ded574b5-45a0-4f42-8737-46345c09c238 2>$null | Out-Null
+    if ((Test-BestPerformance) -eq $true) { return "mode" }
+
+    $Plan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+    & powercfg.exe /setactive $Plan 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # Hidden on PCs with modern standby: put back, under its own id.
+        & powercfg.exe /duplicatescheme $Plan $Plan 2>$null | Out-Null
+        & powercfg.exe /setactive $Plan 2>$null | Out-Null
+    }
+    if ((Test-BestPerformance) -eq $true) { return "plan" }
+    throw "Windows kept its own power mode"
 }
 
 function Get-PcHealth {
@@ -3631,21 +3729,13 @@ function Get-PcHealth {
     }
     catch { Write-Log "Disk health error: $($_.Exception.Message)" }
 
-    # LumaBooth asks for the "Best performance" power mode: the slider of the
-    # Windows settings (overlay), or a high performance plan. null: unknown plan.
-    $Power = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes" -ErrorAction SilentlyContinue
-    $BestPerformance = $null
-    if ("$($Power.ActiveOverlayAcPowerScheme)" -eq "ded574b5-45a0-4f42-8737-46345c09c238") { $BestPerformance = $true }
-    elseif ("$($Power.ActivePowerScheme)" -match "^(8c5e7fda|e9a42b02)-") { $BestPerformance = $true }
-    elseif ("$($Power.ActivePowerScheme)" -match "^(381b4222|a1841308)-") { $BestPerformance = $false }
-
     $script:PcHealth = [PSCustomObject]@{
         checkedAt     = (Get-Date).ToUniversalTime().ToString("o")
         bootedAt      = $(if ($Os) { $Os.LastBootUpTime.ToUniversalTime().ToString("o") } else { $null })
         processor     = "$($Processor.Name)".Trim()
         processorCores = $Processor.NumberOfCores
         processorLoad = $Processor.LoadPercentage
-        bestPerformance = $BestPerformance
+        bestPerformance = Test-BestPerformance
         memoryGB      = $(if ($Os) { [math]::Round($Os.TotalVisibleMemorySize / 1MB, 1) } else { $null })
         memoryUsed    = $(if ($Os.TotalVisibleMemorySize) { [int](100 * (1 - $Os.FreePhysicalMemory / $Os.TotalVisibleMemorySize)) } else { $null })
         diskGB        = $(if ($Volume.Size) { [int]($Volume.Size / 1GB) } else { $null })
@@ -4509,6 +4599,18 @@ function Set-KioskSettings {
     $Errors = @()
     $Done = @()
 
+    # Best performance, before the timeouts: they belong to the current plan.
+    try {
+        $How = Set-BestPerformance
+        if ($How -ne "already") {
+            Write-Log "Power: best performance ($How)"
+            # Told by the next health check, without waiting 10 minutes.
+            if ($script:PcHealth) { $script:NextHealthCheck = Get-Date }
+        }
+        $Done += "performance"
+    }
+    catch { $Errors += "performance: $($_.Exception.Message)" }
+
     # Never sleep, hibernate or turn the screen off; no sign-in on wake-up.
     try {
         foreach ($Setting in @("standby-timeout", "hibernate-timeout", "monitor-timeout")) {
@@ -4520,6 +4622,8 @@ function Set-KioskSettings {
         & powercfg.exe /setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
         & powercfg.exe /setdcvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
         & powercfg.exe /setactive SCHEME_CURRENT | Out-Null
+        # Setting the plan again may have dropped the mode.
+        if ($Done -contains "performance") { $null = Set-BestPerformance }
         $Done += "power"
     }
     catch { $Errors += "power: $($_.Exception.Message)" }

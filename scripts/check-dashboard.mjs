@@ -4,6 +4,7 @@
 // Usage: node scripts/check-dashboard.mjs
 import { readFileSync } from "node:fs";
 import { nextHistory } from "../lib/history.js";
+import { HEALTH_LIMITS } from "../lib/printer-alerts.js";
 import { nextSighting, stolenVariables } from "../lib/stolen-booths.js";
 
 const source = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -52,6 +53,7 @@ const printer = (extra) => ({
 const booths = {
   boothTypes: ["Station mère", "Signature"],
   chromeHead: "158.0.8127.108",
+  healthLimits: HEALTH_LIMITS,
   dnpCodes: { 0: "En attente", 1: "Impression", 1100: "Fin de papier", 1300: "Bourrage papier" },
   unknownCodesSeen: [4242],
   booths: [
@@ -199,7 +201,7 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
 const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
-for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %", "tête 31, papier 26, humidité 41"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 const late = [];

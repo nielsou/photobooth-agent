@@ -855,13 +855,15 @@ function processorBelowSpecs(h) {
 
 // "Santé PC" column (agent >= 1.70.0): OK, or only what is wrong; the figures
 // are in the tooltip. Crashes count for a week: older ones are only told.
-const CRASH_DAYS = 7;
+// Limits: HEALTH_LIMITS (lib/printer-alerts.js), shared with the panel at power-on.
+let healthLimits = {};
 
-function healthCell(h, type) {
+function healthCell(h, type, devices) {
   if (!h) return el("span", { class: "hint", title: "Agent 1.70.0 minimum, relevé 2 min après l'allumage" }, "?");
+  const limits = healthLimits;
   const bad = [];
   const warn = [];
-  const recent = (events) => Boolean(events?.last) && Date.now() - Date.parse(events.last) < CRASH_DAYS * 86400000;
+  const recent = (events) => Boolean(events?.last) && Date.now() - Date.parse(events.last) < limits.crashDays * 86400000;
   const disks = asList(h.disks);
 
   // Not a booth: no event runs on it.
@@ -871,19 +873,21 @@ function healthCell(h, type) {
   if (type !== "Station mère" && h.memoryGB < 7) (h.memoryGB < 3.5 ? bad : warn).push(`${Math.round(h.memoryGB)} Go de mémoire, il en faut 8`);
 
   if (Number.isFinite(h.diskFreeGB)) {
-    if (h.diskFreeGB < 5) bad.push(`disque plein (${h.diskFreeGB} Go libres)`);
-    else if (h.diskFreeGB < 20) warn.push(`${h.diskFreeGB} Go libres sur le disque`);
+    if (h.diskFreeGB < limits.diskFreeBad) bad.push(`disque plein (${h.diskFreeGB} Go libres)`);
+    else if (h.diskFreeGB < limits.diskFreeWarn) warn.push(`${h.diskFreeGB} Go libres sur le disque`);
   }
   for (const disk of disks) {
     if (disk.health && disk.health !== "Healthy") bad.push("disque en mauvais état");
-    if (disk.wear >= 90) bad.push(`disque usé à ${disk.wear} %`);
-    else if (disk.wear >= 75) warn.push(`disque usé à ${disk.wear} %`);
-    if (disk.temperature >= 70) warn.push(`disque à ${disk.temperature} °C`);
+    if (disk.wear >= limits.wearBad) bad.push(`disque usé à ${disk.wear} %`);
+    else if (disk.wear >= limits.wearWarn) warn.push(`disque usé à ${disk.wear} %`);
+    if (disk.temperature >= limits.diskHot) warn.push(`disque à ${disk.temperature} °C`);
   }
   if (recent(h.diskErrors)) bad.push("erreurs du disque");
   if (recent(h.blueScreens)) bad.push("écran bleu");
   if (recent(h.appCrashes)) warn.push("LumaBooth a planté");
-  if (h.memoryUsed >= 90) warn.push(`mémoire pleine à ${h.memoryUsed} %`);
+  // Set by the agent on booths (agent >= 1.71.0).
+  if (type !== "Station mère" && h.bestPerformance === false) warn.push("pas en mode performances");
+  if (h.memoryUsed >= limits.memoryFull) warn.push(`mémoire pleine à ${h.memoryUsed} %`);
 
   const events = (label, e) => (e ? `${label} : ${e.count}${e.last ? `, le dernier le ${formatDate(e.last)}` : ""}` : `${label} : non lu`);
   const title = [
@@ -891,13 +895,14 @@ function healthCell(h, type) {
     h.memoryGB ? `Mémoire : ${h.memoryUsed} % de ${Math.round(h.memoryGB)} Go` : null,
     h.diskGB ? `Disque : ${h.diskFreeGB} Go libres sur ${h.diskGB}` : null,
     ...disks.map((d) => [d.name, d.health === "Healthy" ? "bon état" : d.health, Number.isFinite(d.wear) ? `usé à ${d.wear} %` : null, d.temperature ? `${d.temperature} °C` : null, d.powerOnHours ? `${d.powerOnHours} h de service` : null].filter(Boolean).join(" · ")),
-    h.bestPerformance === false ? "Mode d'alimentation Windows : pas sur « Meilleures performances », que LumaBooth recommande" : null,
+    h.bestPerformance === true ? "Windows : mode « Meilleures performances »" : h.bestPerformance === false ? "Windows : pas en mode « Meilleures performances », que LumaBooth recommande" : null,
     h.bootedAt ? `Windows démarré le ${formatDate(h.bootedAt)}` : null,
     "Sur 30 jours :",
     events("Écrans bleus", h.blueScreens),
     events("Coupures de courant ou blocages", h.powerLosses),
     events("Erreurs du disque", h.diskErrors),
     events("Plantages de LumaBooth", h.appCrashes),
+    ...asList(devices).filter((d) => d?.sensors).map(({ sensors }) => `Capteurs de l'imprimante (mesures brutes, ni °C ni %) : tête ${sensors.head ?? "?"}, papier ${sensors.media ?? "?"}, humidité ${sensors.humidity || "?"}`),
     `Relevé le ${formatDate(h.checkedAt)}`,
   ].filter(Boolean).join("\n");
 
@@ -1006,16 +1011,8 @@ const POPUP_LABELS = { camera: "Appareil photo non détecté", finished: "Impres
 
 // Booth-wide printing notes shown above the printers list: Windows print
 // service stopped (nothing prints at all), popup currently on the booth screen.
-function boothPrinterNotes(spooler, popupShown, devices) {
+function boothPrinterNotes(spooler, popupShown) {
   const notes = [];
-
-  // The printer's own sensors (agent >= 1.70.0), as it gives them: nothing
-  // public says in which unit, to be read off the first booths.
-  for (const { sensors } of asList(devices).filter((device) => device?.sensors)) {
-    const values = [["tête", sensors.head], ["papier", sensors.media], ["humidité", sensors.humidity]].filter(([, value]) => Number.isFinite(value));
-    notes.push(el("span", { class: "hint", title: `${sensors.raw}\nRelevé le ${formatDate(sensors.at)}` },
-      `Capteurs (valeurs brutes) : ${values.map(([label, value]) => `${label} ${value}`).join(", ")}`));
-  }
 
   if (spooler && String(spooler).toLowerCase() !== "running") {
     notes.push(el("span", { title: `Service d'impression Windows : ${spooler}` }, badge("Spouleur arrêté", "bad")));
@@ -1083,11 +1080,11 @@ function boothRow(booth) {
     el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings), lightsNote(s.lights, s.arduino)),
     el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
-      boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null), s.dnpDevices),
+      boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
       printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
-    el("td", {}, healthCell(s.health, booth.type)),
+    el("td", {}, healthCell(s.health, booth.type, s.dnpDevices)),
     el("td", {}, forget, theft),
   );
 }
@@ -1178,6 +1175,7 @@ async function refresh() {
     boothTypes = data.boothTypes || [];
     brightnessRange = data.brightnessRange || brightnessRange;
     chromeHead = data.chromeHead || null;
+    healthLimits = data.healthLimits || {};
     newestVersions = findNewestVersions(asList(data.booths));
     dnpCodes = data.dnpCodes || dnpCodes;
     flagUnknownCodes(asList(data.unknownCodesSeen));

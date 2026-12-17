@@ -122,6 +122,11 @@ even if the agent or the helper restarts. Texts and delays: `STARTUP_CHECKS` in
 `lib/printer-alerts.js`, kept on the booth in `startup-config.json` so the panel also works
 without internet.
 
+Agent >= 1.71.0: an "Ordinateur" line with what the dashboard's "Santé PC" column calls wrong
+(same `HEALTH_LIMITS`, except a processor below LumaBooth's specs: nothing to do on site), and
+small graphs (`startupGauges`) of where the booth stands: prints left, room on the disk,
+memory, disk temperature.
+
 It also says whether to change the paper (`STARTUP_PAPER`): red under 150 prints left
 (under 100 on a Cinebooth 150), orange "depending on the number of guests" from 150 to 300
 (not on a Cinebooth 150).
@@ -141,8 +146,10 @@ the only one Windows has on these mini PCs is stuck at 20 °C.
 
 Agent >= 1.70.0, `dnpDevices[].sensors`: the printer's own sensors (`INFO SENSOR`, Gutenprint
 dnpds40: HDT head, MDT media, HMD humidity), every 5 min and only from a printer at rest. Sent
-as the printer gives them, the unit is not documented: shown raw on the dashboard until it
-has been read off a few booths. DNP gives 5-35 °C and 35-80 % as the DS620's working range.
+as the printer gives them: raw sensor counts (SIGNATURE-11 on 2026-12-17: head 132, media 98,
+humidity 112), neither °C nor %, and no conversion is published. Only told in the "Santé PC"
+tooltip. The Citizen CZ-01 has no humidity sensor (0). What the printer itself finds
+abnormal comes as status codes 500, 2500 and 2600.
 A printer that does not answer is not asked again before the agent restarts.
 
 ### History: when a booth was on
@@ -503,6 +510,10 @@ in session 0, cannot see windows). The dashboard's "Logiciel" column shows it;
 a missing autostart is red, except on the mother station.
 
 ### Kiosk mode (booths only)
+
+Agent >= 1.71.0 also puts Windows on "Best performance" at each power-on, as LumaBooth
+recommends (`Set-BestPerformance`: the power mode, or the high performance plan on a PC
+without it).
 
 `/api/booth-config` sends `kiosk: true` for every booth type except the mother
 station (`KIOSK_TYPES`). At power-on such a booth then: never sleeps, hibernates or
