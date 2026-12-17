@@ -1013,7 +1013,7 @@ function networkCell(s) {
 }
 
 // Printer alert popups shown on the booth screen (agent >= 1.10.0).
-const POPUP_LABELS = { camera: "Appareil photo non détecté", finished: "Impressions terminées", paper: "Plus de papier", paperWrong: "Ruban d'encre bloqué", jam: "Bourrage", open: "Imprimante ouverte", error: "Problème d'imprimante" };
+const POPUP_LABELS = { camera: "Appareil photo non détecté", finished: "Impressions terminées", paper: "Plus de papier", paperWrong: "Ruban d'encre bloqué", ribbon: "Problème de ruban d'encre", mismatch: "Mauvais format de papier ou de ruban", jam: "Bourrage", open: "Imprimante ouverte", error: "Problème d'imprimante" };
 
 // Booth-wide printing notes shown above the printers list: Windows print
 // service stopped (nothing prints at all), popup currently on the booth screen.
@@ -1342,7 +1342,7 @@ function mediaEndsCard(episodes) {
   const rows = asList(episodes).map((e) => {
     const left = Number.isInteger(e.remaining) ? e.remaining : null;
     const popup = e.code === 1200 && left > 0 ? "Problème de ruban d'encre"
-      : e.code === 1500 ? "Papier et ruban différents" : "Plus de papier photo";
+      : e.code === 1500 ? "Mauvais format de papier ou de ruban" : "Plus de papier photo";
     const reading = e.code !== 1200 ? ""
       : left === null ? "compteur inconnu"
       : left === 0 ? "fin de kit"
@@ -1363,7 +1363,7 @@ function mediaEndsCard(episodes) {
   });
   return el("article", { class: "config-card" },
     el("h2", {}, "Fins de papier / ruban"),
-    el("p", { class: "hint" }, "Chaque fin de papier (1100), fin de ruban (1200) ou papier et ruban différents (1500), avec les tirages que l'imprimante comptait à ce moment et une fois revenue à la normale (proche de la taille du kit : kit changé). Une fin de ruban avec quelques tirages restants seulement est sans doute la fin du kit, compteur en retard."),
+    el("p", { class: "hint" }, "Chaque fin de papier (1100), fin de ruban (1200) ou mauvais format de papier ou de ruban (1500), avec les tirages que l'imprimante comptait à ce moment et une fois revenue à la normale (proche de la taille du kit : kit changé). Une fin de ruban avec quelques tirages restants seulement est sans doute la fin du kit, compteur en retard."),
     rows.length === 0 ? el("p", { class: "hint" }, "Aucun épisode depuis le 04/12/2026.") : el("div", { class: "table-wrap" },
       el("table", {},
         el("thead", {}, el("tr", {}, ...["Quand", "Booth", "Code", "Tirages restants", "Popup", "Après", "Lecture"].map((h) => el("th", {}, h)))),
