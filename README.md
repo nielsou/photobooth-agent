@@ -85,7 +85,9 @@ the agent writes `alert.json`; `popup.ps1`, started at every logon by the
 always-on-top popup over dslrBooth ("Appelez votre référent événement" + QR code
 to the procedure video). "OK" hides it for `snoozeMinutes`; it disappears once
 the printer is fine again. The agent (SYSTEM) creates the task and downloads
-`popup.ps1` itself when they are missing, and restarts the helper if needed.
+`popup.ps1` itself when they are missing, and restarts the helper if needed
+(agent >= 1.74.0: also when the helper stopped by itself, at most every 2 min; a helper
+restarting after an update waits up to 15 s for the old one to let go instead of quitting).
 Texts, link and snooze live in `api/booth-config.js`
 per booth type (only Signature for now); the agent fetches them when they change.
 
@@ -153,7 +155,12 @@ Agent >= 1.70.0, `dnpDevices[].sensors`: the printer's own sensors (`INFO SENSOR
 dnpds40: HDT head, MDT media, HMD humidity), every 5 min and only from a printer at rest. Sent
 as the printer gives them: raw sensor counts (SIGNATURE-11 on 2026-12-17: head 132, media 98,
 humidity 112), neither °C nor %, and no conversion is published. Only told in the "Santé PC"
-tooltip. The Citizen CZ-01 has no humidity sensor (0). What the printer itself finds
+tooltip. The Citizen CZ-01 has no humidity sensor (0).
+Kept 30 days by the server (`lib/sensor-history.js`, hash `photobooth:sensors`, `/api/sensors`):
+one reading every 30 min, and always the last one before an error starts, with every
+figure the printer gives (PJM, PED, HDV... meanings unknown). Shown as curves under a booth
+opened in the Historique tab, and in Stats next to each jam or printer fault (codes >= 1300)
+with the booth's usual value. What the printer itself finds
 abnormal comes as status codes 500, 2500 and 2600.
 A printer that does not answer is not asked again before the agent restarts.
 
