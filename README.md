@@ -152,12 +152,15 @@ the only one Windows has on these mini PCs is stuck at 20 °C.
 ### Printer temperature and humidity
 
 Agent >= 1.70.0, `dnpDevices[].sensors`: the printer's own sensors (`INFO SENSOR`, Gutenprint
-dnpds40: HDT head, MDT media, HMD humidity), every 5 min and only from a printer at rest. Sent
+dnpds40: HDT head, MDT media, HMD humidity), with every heartbeat since 1.75.0 (every 5 min
+before) and only from a printer at rest. Sent
 as the printer gives them: raw sensor counts (SIGNATURE-11 on 2026-12-17: head 132, media 98,
 humidity 112), neither °C nor %, and no conversion is published. Only told in the "Santé PC"
 tooltip. The Citizen CZ-01 has no humidity sensor (0).
 Kept 30 days by the server (`lib/sensor-history.js`, hash `photobooth:sensors`, `/api/sensors`):
-one reading every 30 min, and always the last one before an error starts, with every
+one reading every 30 min, always the last one before an error starts, and both sides of a
+change of verdict (the last reading before, the first after: they bound the printer's own
+threshold, e.g. "media too cold" between MDT 90 and 92), with every
 figure the printer gives (PJM, PED, HDV... meanings unknown). Shown as curves under a booth
 opened in the Historique tab, and in Stats next to each jam or printer fault (codes >= 1300)
 with the booth's usual value. What the printer itself finds

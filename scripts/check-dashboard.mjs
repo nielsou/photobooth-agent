@@ -419,6 +419,7 @@ const keep = (...beats) => {
 same(keep([0, 100], [300, 101], [1800, 102], [2100, 103]), "-5:100:00000, 1795:102:00000", "one reading per 30 min");
 same(keep([0, 100], [300, 101, "00000", true]), "-5:100:00000, 295:101:00000", "the reading before an error is kept");
 same(keep([0, 100], [300, 101, "00100"]), "-5:100:00000, 295:101:00100", "a new verdict is kept");
+same(keep([0, 100, "00020"], [60, 101, "00020"], [120, 102, "00020"], [180, 103], [240, 104]), "-5:100:00020, 115:102:00020, 175:103:00000", "both sides of a change of verdict");
 same(keep([0, 100], [300, 100, "00000", true], [600, 100, "00000", true]), "-5:100:00000, 295:100:00000, 595:100:00000", "every error start");
 same(keep([0, 100, "00000", false, 3600]), "-5:100:00000", "booth clock an hour behind");
 same(nextSensorHistory(null, { dnpDevices: [{ statusCode: 0 }] }, now), null, "no reading, nothing written");

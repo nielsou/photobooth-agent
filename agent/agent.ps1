@@ -67,13 +67,11 @@ $DnpReady = $false
 $DnpCache = @()
 $DnpNextQuery = Get-Date
 
-# INFO SENSOR: head and media temperatures, humidity and more, every 5 minutes
-# and only from a printer at rest. A printer that does not answer it is not
+# INFO SENSOR: head and media temperatures, humidity and more, with every
+# heartbeat and only from a printer at rest. A printer that does not answer it is not
 # asked again before the agent restarts, and what it may say too late is thrown
 # away before the next question: read as the answer to MQTY, it would give a
 # false number of prints left.
-$DnpSensorInterval = 300
-$DnpNextSensor = Get-Date
 $DnpSensors = @{}
 $DnpSensorRefused = @{}
 $DnpVerdictRefused = @{}
@@ -220,14 +218,15 @@ catch {
 }
 
 function Get-DnpInfo {
-    param([bool]$Busy)
+    # Sensors: the heartbeat asks, whatever its interval, for a fresh reading
+    # with its sensors (a printer at work still answers from the cache).
+    param([bool]$Busy, [bool]$Sensors = $false)
 
     if (-not $script:DnpReady) { return @() }
-    if ($Busy -or (Get-Date) -lt $script:DnpNextQuery) { return $script:DnpCache }
+    if ($Busy -or (-not $Sensors -and (Get-Date) -lt $script:DnpNextQuery)) { return $script:DnpCache }
 
     $script:DnpNextQuery = (Get-Date).AddSeconds($DnpQueryInterval)
-    $AskSensors = (Get-Date) -ge $script:DnpNextSensor
-    if ($AskSensors) { $script:DnpNextSensor = (Get-Date).AddSeconds($DnpSensorInterval) }
+    $AskSensors = $Sensors
     $Result = @()
 
     # DNP (1452) and Citizen (1343): Citizen photo printers are DNP-built and
@@ -597,7 +596,7 @@ function Get-AgentStatus {
             ($_.queueJobs -eq 0 -and $_.status -match 'Printing|Busy|Processing|IoActive')
         })
 
-        $DnpDevices = @(Get-DnpInfo -Busy $Busy)
+        $DnpDevices = @(Get-DnpInfo -Busy $Busy -Sensors $true)
 
         # One DNP plugged in (the usual case): it is the one behind the DNP queue(s).
         if ($DnpDevices.Count -eq 1) {
