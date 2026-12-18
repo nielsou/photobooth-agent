@@ -171,8 +171,17 @@ function supplyView(p, key, done = false) {
   const queue = queueState(p);
   if (done) queue.kind = "muted";
   const kind = ["bad", "warn", "ok", "muted"].find((k) => k === media?.kind || k === queue.kind);
-  const label = media ? `${media.label} - ${queue.label}` : queue.label[0].toUpperCase() + queue.label.slice(1);
-  const pill = tipBadge(label, kind, media?.title || "");
+  // "150 / 4": prints left / waiting in the queue; said in full in its tooltip.
+  const count = Number(p.queueJobs) || 0;
+  const left = done ? "Terminé" : Number.isFinite(p.dnp?.mediaRemaining) ? String(p.dnp.mediaRemaining) : media?.label === "Ne répond pas" ? null : "?";
+  const label = !media ? queue.label[0].toUpperCase() + queue.label.slice(1)
+    : left === null ? media.label : `${left} / ${count}${queue.stuck ? " · bloquée" : ""}`;
+  const said = [
+    Number.isFinite(p.dnp?.mediaRemaining) ? `${p.dnp.mediaRemaining} tirage${p.dnp.mediaRemaining > 1 ? "s" : ""} restant${p.dnp.mediaRemaining > 1 ? "s" : ""}` : done ? "Impressions incluses utilisées" : media ? media.label : null,
+    count ? `${count} impression${count > 1 ? "s" : ""} en file${queue.stuck ? `, bloquée depuis ${formatDuration(queue.oldest)}` : ""}` : "file vide",
+    media?.title,
+  ].filter(Boolean).join("\n");
+  const pill = tipBadge(label, kind, said);
 
   if (queue.jobs.length === 0) return pill;
 
@@ -196,7 +205,7 @@ function queueState(p) {
     return el("li", {}, `${job.document || "Sans nom"} — ${JOB_STATUS[flag] || flag || "?"}${pages}`);
   });
 
-  return { label: `${count} en file` + (stuck ? ` · bloquée ${formatDuration(oldest)}` : ""), kind: stuck ? "bad" : "warn", jobs };
+  return { label: `${count} en file` + (stuck ? ` · bloquée ${formatDuration(oldest)}` : ""), kind: stuck ? "bad" : "warn", jobs, stuck, oldest };
 }
 
 // DNP "STATUS" code names, sent by the server (lib/printer-alerts.js).
@@ -1195,13 +1204,6 @@ function cameraCell(camera, popupShown) {
 function boothRow(booth) {
   const s = booth.status || {};
 
-  const forget = booth.online || booth.stolen ? null :
-    el("button", { type: "button", class: "small", onclick: () => forgetBooth(booth.boothId) }, "Retirer");
-  const theft = booth.stolen
-    ? el("button", { type: "button", class: "small", onclick: () => markStolen(booth.boothId, false) }, "Retrouvée")
-    : booth.online ? null
-      : el("button", { type: "button", class: "small", onclick: () => markStolen(booth.boothId, true) }, "Volée");
-
   // State and network in one cell: online, the network used and its quality
   // ("Câble · 27 ms"); offline, "Hors ligne". Offline, everything else is the
   // last known status, shown grey.
@@ -1219,8 +1221,8 @@ function boothRow(booth) {
   },
     el("td", { class: "booth" }, booth.boothId,
       renameState(booth) ? el("div", { class: "hint" }, renameState(booth)) : null,
+      el("div", { class: "booth-type" }, typeCell(booth)),
       stolenNote(booth.stolen)),
-    el("td", {}, typeCell(booth)),
     el("td", { class: "nowrap" }, withCard(el("div", { class: "card-trigger" },
       state,
       el("div", { class: "hint" }, formatAge(booth.ageSeconds))), () => networkCard(booth))),
@@ -1232,7 +1234,6 @@ function boothRow(booth) {
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
     el("td", {}, healthCell(s.health, booth.type, s.dnpDevices)),
-    el("td", {}, forget, theft),
   );
 }
 
@@ -1358,32 +1359,6 @@ async function refresh() {
 
   // Not while nobody is looking: coming back to the tab refreshes it.
   if (token && document.visibilityState !== "hidden") timer = setTimeout(refresh, REFRESH_MS);
-}
-
-async function markStolen(boothId, stolen) {
-  if (!confirm(stolen
-    ? `Signaler ${boothId} comme volée ? L'équipe reçoit un WhatsApp dès qu'elle se connecte à internet.`
-    : `${boothId} est retrouvée ? L'alerte s'arrête et ses connexions relevées sont effacées.`)) return;
-  try {
-    await api(`/api/booths?id=${encodeURIComponent(boothId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stolen }),
-    });
-  } catch (error) {
-    showError(error.message);
-  }
-  refresh();
-}
-
-async function forgetBooth(boothId) {
-  if (!confirm(`Retirer ${boothId} du dashboard ? Il réapparaîtra à son prochain heartbeat.`)) return;
-  try {
-    await api(`/api/booths?id=${encodeURIComponent(boothId)}`, { method: "DELETE" });
-  } catch (error) {
-    showError(error.message);
-  }
-  refresh();
 }
 
 $("login").addEventListener("submit", (event) => {
@@ -2013,6 +1988,8 @@ $("booths").addEventListener("click", (event) => {
   if (!target) return;
   const card = detailCards.has(target) ? detailCards.get(target)() : titleCard(target.title);
   if (!card) return;
+  // Inside the card, a tooltip would only repeat what it says.
+  for (const node of card.querySelectorAll?.("[title]") || []) node.removeAttribute("title");
   // In the middle of the screen, with a cross to close it.
   const tip = $("tip");
   const close = el("button", { type: "button", class: "card-close", ariaLabel: "Fermer", onclick: () => { tipFromTap = false; tip.classList.remove("tapped"); document.body.classList.remove("card-open"); hideTip(); } }, "×");
@@ -2035,7 +2012,14 @@ const closeTappedTip = (event) => {
   document.body.classList.remove("card-open");
   hideTip();
 };
-document.addEventListener("click", closeTappedTip);
+// A tap beside an open card only closes it: the button, link or badge under
+// the finger does nothing (caught before it reaches them).
+document.addEventListener("click", (event) => {
+  if (!tipFromTap || $("tip").contains?.(event.target)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeTappedTip(event);
+}, true);
 
 function historyAxis(start, end, ticks) {
   return el("div", { class: "history-row history-axis" },

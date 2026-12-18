@@ -138,8 +138,7 @@ td.booth .hint { font-weight: 400; font-size: 12px; white-space: normal; }
 
 /* Column widths: the printers and programs get the room, the rest what it needs. */
 @media (min-width: 1000px) {
-  .col-booth { width: 12%; }
-  .col-type { width: 9%; }
+  .col-booth { width: 14%; }
   .col-state { width: 13%; }
   .col-flash { width: 11%; }
   .col-camera { width: 11%; }
@@ -147,6 +146,9 @@ td.booth .hint { font-weight: 400; font-size: 12px; white-space: normal; }
   .col-health { width: 11%; }
 }
 td.nowrap { white-space: nowrap; }
+/* The booth type, small under the computer name. */
+.booth-type { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.booth-type .type-select { font-size: 11px; }
 
 .printers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .printers li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
