@@ -1310,9 +1310,11 @@ async function refresh() {
     dnpCodes = data.dnpCodes || dnpCodes;
     flagUnknownCodes(asList(data.unknownCodesSeen));
     const booths = data.booths || [];
-    const online = booths.filter((b) => b.online).length;
-    const troubled = booths
-      .filter((b) => b.online && b.type !== "Station mère")
+    // The mother station is no booth: left out of the counts at the top.
+    const fleet = booths.filter((b) => b.type !== "Station mère");
+    const online = fleet.filter((b) => b.online).length;
+    const troubled = fleet
+      .filter((b) => b.online)
       .flatMap((b) => shownPrinters(b.status?.printers).map((p) => [p, b.status?.printerAlert]))
       .filter(([p, popupShown]) => isPrinterInTrouble(p, popupShown)).length;
 
@@ -1324,7 +1326,7 @@ async function refresh() {
     }
     const alertsOff = asList(data.alertsMissing);
     showError(alertsOff.length ? `Alertes WhatsApp coupées : réglage absent dans Vercel (${alertsOff.join(", ")}).` : "");
-    $("summary").textContent = `${online}/${booths.length} en ligne`
+    $("summary").textContent = `${online}/${fleet.length} en ligne`
       + (troubled ? ` · ${troubled} imprimante${troubled > 1 ? "s" : ""} en défaut` : "");
     $("updated").textContent = `MAJ ${new Date().toLocaleTimeString()}`;
     $("empty").hidden = booths.length > 0;
