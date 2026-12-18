@@ -1271,9 +1271,22 @@ function boothRow(booth) {
 // On a phone: one line per booth, one colored dot per column (the worst badge
 // of the cell); a tap on the dot opens the same card as on a computer.
 const PHONE_COLUMNS = ["Network", "Smart Flash", "Caméra", "Imprimantes", "Programmes", "Santé PC"];
+// One icon per column, drawn in the color of its state.
+const PHONE_ICONS = {
+  "Network": '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
+  "Smart Flash": '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  "Caméra": '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  "Imprimantes": '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  "Programmes": '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/>',
+  "Santé PC": '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+};
+function phoneIcon(dot, column) {
+  dot.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PHONE_ICONS[column] || ""}</svg>`;
+  return dot;
+}
 const DOT_KINDS = ["bad", "warn", "ok", "muted"];
 function phoneDot(td, column) {
-  if (td.classList.contains("na")) return el("span", { class: "phone-dot none", ariaLabel: `${column} : N/A` });
+  if (td.classList.contains("na")) return phoneIcon(el("span", { class: "phone-dot none", ariaLabel: `${column} : N/A` }), column);
   const kinds = new Set();
   let trigger = null;
   let phoneTrigger = null;
@@ -1292,7 +1305,7 @@ function phoneDot(td, column) {
   walk(td);
   const kind = DOT_KINDS.find((k) => kinds.has(k)) || "muted";
   const label = { bad: "en erreur", warn: "à surveiller", ok: "OK", muted: "inconnu" }[kind];
-  const dot = el("span", { class: `phone-dot ${kind}`, ariaLabel: `${column} : ${label}` });
+  const dot = phoneIcon(el("span", { class: `phone-dot ${kind}`, ariaLabel: `${column} : ${label}` }), column);
   const source = phoneTrigger || trigger;
   if (source && detailCards.has(source)) return withCard(dot, detailCards.get(source));
   if (titled) dot.title = titled.title;

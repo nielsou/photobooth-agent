@@ -378,14 +378,14 @@ body.card-open { overflow: hidden; }
   #fleet tbody tr.offline td:first-child { box-shadow: none; }
   #fleet tr.offline { box-shadow: inset 3px 0 0 var(--bad); }
   #fleet:not(.with-offline) tr.offline { display: none; }
+  #fleet thead { display: none; }
   #fleet .phone-dot { display: flex; align-items: center; justify-content: center; width: 34px; height: 36px; cursor: pointer; }
-  #fleet .phone-dot::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }
-  #fleet .phone-dot.ok::before { background: var(--ok); }
-  #fleet .phone-dot.warn::before { background: var(--warn); }
-  #fleet .phone-dot.bad::before { background: var(--bad); }
-  #fleet .phone-dot.muted::before { background: var(--border); }
+  #fleet .phone-dot svg { box-sizing: content-box; padding: 5px; border-radius: 50%; color: var(--muted); background: var(--bg); }
+  #fleet .phone-dot.ok svg { color: var(--ok); background: var(--ok-bg); }
+  #fleet .phone-dot.warn svg { color: var(--warn); background: var(--warn-bg); }
+  #fleet .phone-dot.bad svg { color: var(--bad); background: var(--bad-bg); }
   #fleet .phone-dot.none { cursor: default; }
-  #fleet .phone-dot.none::before { width: 10px; height: 2px; border-radius: 1px; background: var(--border); }
-  #fleet tr.offline .phone-dot::before { opacity: 0.45; }
+  #fleet .phone-dot.none svg { opacity: 0.25; background: none; }
+  #fleet tr.offline .phone-dot svg { opacity: 0.45; }
   .show-offline:not([hidden]) { display: block; width: 100%; margin-top: 10px; }
 }
