@@ -4,6 +4,7 @@
 // Usage: node scripts/check-dashboard.mjs
 import { readFileSync } from "node:fs";
 import { nextHistory } from "../lib/history.js";
+import { nextSensorHistory } from "../lib/sensor-history.js";
 import { HEALTH_LIMITS } from "../lib/printer-alerts.js";
 import { nextSighting, stolenVariables } from "../lib/stolen-booths.js";
 
@@ -27,6 +28,7 @@ class FakeElement {
     };
   }
   append(...nodes) { this.children.push(...nodes); }
+  setAttribute(name, value) { this[name] = value; }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener() {}
   focus() {}
@@ -36,6 +38,7 @@ class FakeElement {
 const elements = {};
 const document = {
   createElement: (tag) => new FakeElement(tag),
+  createElementNS: (ns, tag) => new FakeElement(tag),
   getElementById: (id) => (elements[id] ||= new FakeElement()),
   querySelector: () => null,
   querySelectorAll: () => [],
@@ -166,10 +169,17 @@ const history = {
   } },
 };
 
+// Printer sensors: every 30 min, the last one 200 s before the jam.
+const sensorSample = (ago, head) => [clock - ago, "00000", head, 120, 60, 0];
+const sensors = { serverTime: now, booths: { "ONLINE-FULL": {
+  keys: ["HDT", "MDT", "HMD", "PJM"],
+  samples: [sensorSample(4500, 130), sensorSample(2700, 131), sensorSample(900, 129), [clock - 30, "00100", 150, 121, 95, 1]],
+} } };
+
 const fetch = async (path) => ({
   status: 200,
   ok: true,
-  json: async () => (String(path).startsWith("/api/printer-alerts") ? printerAlerts : String(path).startsWith("/api/history") ? history : booths),
+  json: async () => (String(path).startsWith("/api/printer-alerts") ? printerAlerts : String(path).startsWith("/api/history") ? history : String(path).startsWith("/api/sensors") ? sensors : booths),
 });
 
 const globals = {
@@ -231,6 +241,15 @@ if (document.getElementById("error").textContent) throw new Error("history: " + 
 const drawn = flatten(document.getElementById("history"));
 for (const expected of ["ONLINE-FULL", "NO-STATUS", "Éteint", "en cours", "Appareil photo non détecté", "Bourrage papier (1300)", "erreur 27 min"]) {
   if (!drawn.includes(expected)) throw new Error(`missing from the history: ${expected}`);
+}
+
+const sensorView = flatten(document.getElementById("history")).replace(/\s+/g, " ");
+for (const expected of ["Capteurs de l'imprimante", "Tête", "Papier", "Humidité", "129 à 150"]) {
+  if (!sensorView.includes(expected)) throw new Error(`missing from the sensors: ${expected} in the history`);
+}
+const beforeJam = flatten(document.getElementById("sensor-errors")).replace(/\s+/g, " ");
+for (const expected of ["juste avant un souci", "Bourrage papier (1300)", "129 d'habitude 131", "3 min avant", "tout va bien"]) {
+  if (!beforeJam.includes(expected)) throw new Error(`missing before the jam: ${expected} in ${beforeJam}`);
 }
 
 const solving = flatten(document.getElementById("resolution")).replace(/\s+/g, " ");
@@ -333,5 +352,26 @@ if (!kitRow(2).includes("Impressions terminées") || kitRow(2).includes("bloqué
 if (!kitRow(120).includes("(1200)")) throw new Error("a ribbon end with 120 prints left is still an error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 2 }] }), "", "Cinebooth 150 prints used up: no error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 120 }] }), "1200", "ribbon end with prints left: still an error");
+
+// What the server keeps of the sensors (lib/sensor-history.js).
+const reading = (sec, head, verdict = "00000", skew = 0) => ({
+  timestamp: new Date((clock + sec - skew) * 1000).toISOString(),
+  dnpDevices: [{ statusCode: 0, sensors: { head, media: 120, humidity: 60, raw: `HDT-${head}; MDT-120; HMD-060; PJM-000;`, at: new Date((clock + sec - 5 - skew) * 1000).toISOString(), verdict: { raw: verdict } } }],
+});
+const keep = (...beats) => {
+  let record = null;
+  for (const [sec, head, verdict, started, skew] of beats) {
+    record = nextSensorHistory(record, reading(sec, head, verdict, skew), new Date((clock + sec) * 1000).toISOString(), started) || record;
+  }
+  return (record?.samples || []).map(([t, v, h]) => `${t - clock}:${h}:${v}`).join(", ");
+};
+same(keep([0, 100], [300, 101], [1800, 102], [2100, 103]), "-5:100:00000, 1795:102:00000", "one reading per 30 min");
+same(keep([0, 100], [300, 101, "00000", true]), "-5:100:00000, 295:101:00000", "the reading before an error is kept");
+same(keep([0, 100], [300, 101, "00100"]), "-5:100:00000, 295:101:00100", "a new verdict is kept");
+same(keep([0, 100], [300, 100, "00000", true], [600, 100, "00000", true]), "-5:100:00000, 295:100:00000, 595:100:00000", "every error start");
+same(keep([0, 100, "00000", false, 3600]), "-5:100:00000", "booth clock an hour behind");
+same(nextSensorHistory(null, { dnpDevices: [{ statusCode: 0 }] }, now), null, "no reading, nothing written");
+const citizen = nextSensorHistory(null, { timestamp: now, dnpDevices: [{ sensors: { head: 104, media: 109, humidity: 0, raw: "HDT-104; MDT-109; HMD-000; DC5-222;", at: now } }] }, now);
+same(`${citizen.keys.join()} ${citizen.samples[0].slice(1).join()}`, "HDT,MDT,HMD,DC5 ,104,109,0,222", "Citizen: every figure kept, no verdict");
 
 console.log(`dashboard OK: ${rendered} booth rows, ${cards} configuration cards`);

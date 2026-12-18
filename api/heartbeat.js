@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { authorizeDashboard, clientIp } from "../lib/dashboard-auth.js";
 import { json, BOOTH_ID_PATTERN } from "../lib/http.js";
-import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory, getConfigInputs } from "../lib/store.js";
+import { saveBoothStatus, recordDnpCodes, migrateBooth, trackMediaEnd, updateHistory, updateSensorHistory, getConfigInputs } from "../lib/store.js";
 import { reportingPrinter, poweredOnSince } from "../lib/history.js";
 import { reportBoothProblem } from "../lib/booth-alerts.js";
 import { reportStolenBooth, connectionOf } from "../lib/stolen-booths.js";
@@ -117,6 +117,15 @@ export async function POST(request) {
   let history = null;
   try {
     history = await updateHistory(boothId, status, receivedAt);
+  } catch (error) {
+    console.error(error);
+  }
+
+  // The printer's sensors, kept for the dashboard (best effort): always the
+  // last reading before an error, to see how the printer was then.
+  try {
+    const errorStarted = history?.error != null && history.errors.at(-1)?.[0] === Math.floor(Date.parse(receivedAt) / 1000);
+    await updateSensorHistory(boothId, status, receivedAt, errorStarted);
   } catch (error) {
     console.error(error);
   }

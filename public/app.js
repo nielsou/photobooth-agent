@@ -1757,6 +1757,21 @@ function showTip(event, title, lines) {
 
 function hideTip() { $("tip").hidden = true; }
 
+// A phone has no hover: in the booths table, a tap on a badge or a line shows
+// what its tooltip says, until the next tap or scroll.
+let tipFromTap = false;
+$("booths").addEventListener("click", (event) => {
+  const target = event.target.closest?.("[title]:not(tr)");
+  if (!target?.title || event.target.closest("button, a, summary, input, select, label")) return;
+  const [first, ...rest] = target.title.split("\n").filter((line) => line.trim());
+  showTip(event, first, rest);
+  tipFromTap = true;
+  event.stopPropagation();
+});
+const closeTappedTip = () => { if (tipFromTap) { tipFromTap = false; hideTip(); } };
+document.addEventListener("click", closeTappedTip);
+document.addEventListener("scroll", closeTappedTip, { capture: true, passive: true });
+
 function historyAxis(start, end, ticks) {
   return el("div", { class: "history-row history-axis" },
     el("div", {}),
@@ -1790,6 +1805,167 @@ function historyDays(booth, segments, allErrors, now, start) {
     }
   }
   return el("div", { class: "history-days" }, ...days);
+}
+
+// The printer's sensors over time (api/sensors.js, lib/sensor-history.js): raw
+// counts, neither degrees nor percent, to compare from one time to the next on
+// the same printer. The Citizen CZ-01 measures no humidity (always 0).
+const SENSOR_ROWS = [["HDT", "Tête"], ["MDT", "Papier"], ["HMD", "Humidité"]];
+// Further apart, the booth was off or printing in between: the line breaks.
+const SENSOR_GAP_MS = 2 * 3600000;
+// Read longer before an error, a reading says nothing about it.
+const SENSOR_BEFORE_MS = 6 * 3600000;
+// The errors the sensors may explain: jams and printer faults, not the end of
+// the paper, an open cover or the scrap box.
+const sensorError = (error) => Number.isInteger(error) && error >= 1300;
+
+// [{ at (ms), verdict, values: { HDT: 146, ... } }], oldest first.
+function sensorSamples(record) {
+  const keys = asList(record?.keys);
+  return asList(record?.samples).map(([at, verdict, ...values]) => ({
+    at: at * 1000,
+    verdict,
+    values: Object.fromEntries(keys.map((key, i) => [key, values[i] ?? null])),
+  }));
+}
+
+const sensorValue = (sample, key) => {
+  const value = sample?.values[key];
+  return Number.isFinite(value) && !(key === "HMD" && value === 0) ? value : null;
+};
+
+function verdictText(raw) {
+  if (!raw) return null;
+  const said = [raw[4] !== "0" && "tête chaude", raw[3] !== "0" && "papier trop froid", raw[2] !== "0" && "air trop humide"].filter(Boolean);
+  return said.length ? said.join(", ") : "tout va bien";
+}
+
+const sensorLine = (sample) => SENSOR_ROWS.map(([key, label]) => [label, sensorValue(sample, key)])
+  .filter(([, value]) => value !== null).map(([label, value]) => `${label} ${value}`).join(" · ");
+
+function sensorUsual(samples, key) {
+  const values = samples.map((s) => sensorValue(s, key)).filter((v) => v !== null);
+  return values.length ? Math.round(median(values)) : null;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function svgNode(tag, attributes) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+// One sensor over `start` to `end`, with the errors as red marks.
+function sensorChart(boothId, samples, key, label, errors, start, end) {
+  const points = samples.filter((s) => s.at >= start && s.at <= end && sensorValue(s, key) !== null);
+  const values = points.map((s) => sensorValue(s, key));
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const pad = Math.max(2, (high - low) * 0.15);
+  const x = (at) => (1000 * (at - start)) / (end - start);
+  const y = (value) => 36 - (32 * (value - low + pad)) / (high - low + 2 * pad);
+
+  const svg = svgNode("svg", { viewBox: "0 0 1000 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+  let run = [];
+  const flush = () => {
+    if (!run.length) return;
+    const coords = run.length === 1 ? [[x(run[0].at) - 3, y(sensorValue(run[0], key))], [x(run[0].at) + 3, y(sensorValue(run[0], key))]]
+      : run.map((s) => [x(s.at), y(sensorValue(s, key))]);
+    svg.append(svgNode("polyline", { points: coords.map((c) => c.map((n) => n.toFixed(1)).join(",")).join(" "), class: "sensor-line" }));
+    run = [];
+  };
+  for (const point of points) {
+    if (run.length && point.at - run.at(-1).at > SENSOR_GAP_MS) flush();
+    run.push(point);
+  }
+  flush();
+
+  const chart = el("div", { class: "sensor-chart", role: "img", ariaLabel: `${label} de l'imprimante de ${boothId} : de ${low} à ${high}` },
+    svg, ...errors.map((e) => el("div", { class: "sensor-error", style: `left:${(100 * (e.from - start)) / (end - start)}%` })));
+
+  const show = (event) => {
+    const box = chart.getBoundingClientRect();
+    const at = start + ((event.clientX - box.left) / box.width) * (end - start);
+    const reach = (8 / box.width) * (end - start);
+    const error = errors.find((e) => Math.abs(e.from - at) <= reach);
+    // On an error: the last reading before it, as in the Stats tab.
+    const near = points.reduce((best, s) => (!best || Math.abs(s.at - at) < Math.abs(best.at - at) ? s : best), null);
+    const before = error && [...points].reverse().find((s) => s.at <= error.from + 60000);
+    const sample = error ? (before && error.from - before.at <= SENSOR_BEFORE_MS ? before : null)
+      : near && Math.abs(near.at - at) <= Math.max(reach, 45 * 60000) ? near : null;
+    if (!sample && !error) return hideTip();
+    showTip(event, error ? `Erreur : ${error.label}` : "Capteurs de l'imprimante", [
+      ...(error ? [`${formatDay(error.from)} ${formatHour(error.from)}`] : []),
+      ...(sample ? [`Mesuré ${formatDay(sample.at)} ${formatHour(sample.at)}${error ? `, ${minutes(error.from - sample.at)} avant` : ""}`, sensorLine(sample)] : ["Aucune mesure juste avant"]),
+      ...(sample?.verdict ? [`Avis de l'imprimante : ${verdictText(sample.verdict)}`] : []),
+    ]);
+  };
+  chart.addEventListener("pointermove", show);
+  chart.addEventListener("pointerdown", show);
+  chart.addEventListener("pointerleave", hideTip);
+  return chart;
+}
+
+// Under a booth opened in the Historique tab: its sensors over the period.
+function historySensors(booth, record, allErrors, from, to) {
+  const samples = sensorSamples(record);
+  const shown = samples.filter((s) => s.at >= from && s.at <= to);
+  const title = el("div", { class: "sensor-title" }, "Capteurs de l'imprimante",
+    el("span", { class: "hint" }, " · mesures brutes (ni °C ni %), à comparer d'une fois sur l'autre ; en rouge, les bourrages et pannes"));
+  if (!shown.length) {
+    return el("div", { class: "sensors" }, title, el("p", { class: "hint" }, samples.length ? "Aucune mesure sur la période." : "Aucune mesure gardée pour l'instant (suivi depuis le 18 décembre 2026)."));
+  }
+  const errors = historyErrors(asList(allErrors).filter(([, , error]) => sensorError(error)), from, to);
+  const rows = SENSOR_ROWS.filter(([key]) => shown.some((s) => sensorValue(s, key) !== null)).map(([key, label]) => {
+    const last = [...shown].reverse().find((s) => sensorValue(s, key) !== null);
+    const values = shown.map((s) => sensorValue(s, key)).filter((v) => v !== null);
+    return el("div", { class: "history-row" },
+      el("div", {}, label),
+      sensorChart(booth.boothId, shown, key, label, errors, from, to),
+      el("div", { class: "num" }, sensorValue(last, key), el("div", { class: "hint" }, `${Math.min(...values)} à ${Math.max(...values)}`)));
+  });
+  return el("div", { class: "sensors" }, title, ...rows);
+}
+
+// Stats tab: how the printer was just before each jam or fault.
+function renderSensorErrors() {
+  if (!historyData) return;
+  const { now, histories, booths, sensors } = historyData;
+  const oldest = now - RESOLUTION_DAYS * 86400000;
+  const rows = booths
+    .filter((booth) => booth.type !== "Station mère")
+    .flatMap((booth) => {
+      const samples = sensorSamples(sensors?.[booth.boothId]);
+      const usual = Object.fromEntries(SENSOR_ROWS.map(([key]) => [key, sensorUsual(samples, key)]));
+      return asList(histories[booth.boothId]?.errors)
+        .filter(([begin, , error]) => sensorError(error) && begin * 1000 >= oldest)
+        .map(([begin, , error]) => {
+          const before = [...samples].reverse().find((s) => s.at <= begin * 1000 + 60000);
+          const sample = before && begin * 1000 - before.at <= SENSOR_BEFORE_MS ? before : null;
+          return { boothId: booth.boothId, at: begin * 1000, error, sample, usual };
+        });
+    })
+    .sort((a, b) => b.at - a.at);
+
+  const cell = (row, key) => {
+    const value = sensorValue(row.sample, key);
+    if (value === null) return el("td", { class: "num" }, "—");
+    const usual = row.usual[key];
+    return el("td", { class: "num" }, value, usual !== null ? el("div", { class: "hint" }, `d'habitude ${usual}`) : null);
+  };
+
+  $("sensor-errors").replaceChildren(el("article", { class: "config-card" },
+    el("h2", {}, "Capteurs de l'imprimante juste avant un souci"),
+    el("p", { class: "hint" }, `Bourrages et pannes d'imprimante sur ${RESOLUTION_DAYS} jours, avec la dernière mesure prise avant (l'imprimante ne se mesure qu'au repos). Mesures brutes, ni °C ni % : « d'habitude » est la valeur du milieu de cette borne sur ${RESOLUTION_DAYS} jours. Mesures gardées depuis le 18 décembre 2026.`),
+    rows.length === 0 ? el("p", { class: "hint" }, "Aucun bourrage ni panne d'imprimante sur la période.") : el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ...["Quand", "Photobooth", "Souci"].map((h) => el("th", {}, h)), ...[...SENSOR_ROWS.map(([, label]) => label), "Mesuré"].map((h) => el("th", { class: "num" }, h)), el("th", {}, "Avis de l'imprimante"))),
+      el("tbody", {}, ...rows.slice(0, 30).map((row) => el("tr", {},
+        el("td", { class: "nowrap" }, `${formatDay(row.at)} ${formatHour(row.at)}`),
+        el("td", { class: "booth" }, row.boothId),
+        el("td", {}, errorLabel(row.error)),
+        ...SENSOR_ROWS.map(([key]) => cell(row, key)),
+        el("td", { class: "num nowrap" }, row.sample ? `${minutes(row.at - row.sample.at)} avant` : "aucune mesure"),
+        el("td", {}, verdictText(row.sample?.verdict) || "—"))))))));
 }
 
 function renderHistory() {
@@ -1829,7 +2005,7 @@ function renderHistory() {
         toggle,
         historyStrip(booth.boothId, intervals, errors, from, now, ticks),
         historyTotal(intervals, errors)),
-      open ? historyDays(booth, segments, allErrors, now, start) : null);
+      open ? el("div", {}, historySensors(booth, historyData.sensors?.[booth.boothId], allErrors, from, now), historyDays(booth, segments, allErrors, now, start)) : null);
   });
 
   $("history").replaceChildren(
@@ -1920,13 +2096,21 @@ function renderResolution() {
         el("td", {}, badge(...PROBLEM_STATES[p.state])))))))));
 }
 
+// Sensor readings change every 30 minutes: read again after 10.
+let sensorData = null;
+let sensorReadAt = 0;
+
 async function loadHistory() {
   try {
-    const [data, boothsData] = await Promise.all([api("/api/history"), api("/api/booths")]);
+    const fresh = Date.now() - sensorReadAt < 600000;
+    const [data, boothsData, sensors] = await Promise.all([api("/api/history"), api("/api/booths"),
+      fresh ? null : api("/api/sensors").catch(() => null)]);
+    if (sensors) { sensorData = sensors.booths || {}; sensorReadAt = Date.now(); }
     dnpCodes = boothsData.dnpCodes || dnpCodes;
-    historyData = { now: Date.parse(data.serverTime), since: data.since, histories: data.booths || {}, booths: asList(boothsData.booths) };
+    historyData = { now: Date.parse(data.serverTime), since: data.since, histories: data.booths || {}, booths: asList(boothsData.booths), sensors: sensorData || {} };
     renderHistory();
     renderResolution();
+    renderSensorErrors();
   } catch (error) {
     showError(error.message);
   }

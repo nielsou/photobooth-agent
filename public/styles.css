@@ -290,7 +290,17 @@ tr.offline .mark, tr.offline .late { color: var(--muted); }
 .history-errors { margin: -2px 0 6px; padding: 0 0 0 162px; list-style: none; font-size: 12px; color: var(--muted); }
 .history-row .num .hint { font-size: 11px; }
 .strip > .strip-tick { width: 1px; background: var(--surface); opacity: 0.6; pointer-events: none; }
-#tip { position: fixed; z-index: 10; pointer-events: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
+/* Printer sensors under an opened booth: one small chart per reading. */
+.sensors { padding: 4px 0 8px; }
+.sensor-title { font-weight: 600; font-size: 13px; padding-top: 4px; }
+.sensor-title .hint { font-weight: 400; font-size: 11px; }
+.sensor-chart { position: relative; height: 40px; border-bottom: 1px solid var(--border); touch-action: pan-y; }
+.sensor-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.sensor-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sensor-error { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--error); opacity: 0.8; pointer-events: none; }
+/* Booths table: a tap shows the tooltip (phones). */
+#booths [title]:not(tr):not([title=""]) { cursor: pointer; }
+#tip { max-width: min(440px, calc(100vw - 16px)); position: fixed; z-index: 10; pointer-events: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
 #tip[hidden] { display: none; }
 .since { font-size: 12px; white-space: nowrap; }
 
