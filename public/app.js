@@ -1203,13 +1203,18 @@ function boothRow(booth) {
     el("td", { class: "nowrap" }, withCard(el("div", { class: "card-trigger" },
       state,
       el("div", { class: "hint" }, formatAge(booth.ageSeconds))), () => networkCard(booth))),
-    el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings)),
-    el("td", {}, cameraCell(s.camera, s.printerAlert)),
-    el("td", { class: "printers-cell" },
-      boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers, [], s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
-      el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
-    el("td", {}, programsCell(s, booth.type)),
+    // The mother station is no booth: only whether it is online and its PC matter.
+    ...(booth.type === "Station mère"
+      ? [1, 2, 3, 4].map(() => el("td", {}, el("span", { class: "hint" }, "N/A")))
+      : [
+        el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings)),
+        el("td", {}, cameraCell(s.camera, s.printerAlert)),
+        el("td", { class: "printers-cell" },
+          boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
+          printersCell(booth.boothId, s.printers, [], s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
+          el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
+        el("td", {}, programsCell(s, booth.type)),
+      ]),
     el("td", {}, healthCell(s.health, booth.type, s.dnpDevices)),
   );
 }
