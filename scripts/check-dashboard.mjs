@@ -222,6 +222,11 @@ for (const hidden of ["dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "COM7", "S
 }
 if (!cells.includes("Imprimante secondaire (bandelettes) pas prête") || cells.includes("Secondaire KO")) throw new Error("secondary printer: a Programmes line");
 if (cells.includes("Retirer") || cells.includes("Retrouvée")) throw new Error("no more remove / stolen buttons");
+// Phones: one badge per column, "Error" / "Update" / "OK" for the programs.
+const phone = [];
+const collectPhone = (node) => { if (String(node?.className || "").includes("phone-only")) phone.push(flatten(node).trim()); for (const c of node?.children || []) collectPhone(c); };
+collectPhone(document.getElementById("booths"));
+if (!phone.includes("Error") || !phone.includes("KO")) throw new Error(`phone badges: ${phone.join(" | ")}`);
 // The printer cell is one badge per printer; its name and queue are in the card.
 if (!cells.includes("KO") || cells.includes("a.jpg") || !rows.includes("a.jpg")) throw new Error("a printer in error is one KO badge, its queue in the card");
 for (const expected of ["Programmes", "Smart Flash", "Port COM7", "Network", "Réseau Salle", "Signal Wi-Fi 35 %"]) {

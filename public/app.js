@@ -235,37 +235,66 @@ function statusSince(code, since) {
 // nothing else is said. What does not prevent printing ("Veille",
 // "Impression") is in the tooltip; a problem has its own badge beside it.
 // `strip`: the secondary printer badge, on the line of the main printer.
-// One small badge per printer: "46 / 0" (prints left / in the queue), "KO"
-// when something is wrong, "Terminé" once the included prints are used up.
-// The name, the queue and the reason are in its card.
+// One printer's badge: "46 / 0" (prints left / in the queue), "KO" when
+// something is wrong, "Terminé" once the included prints are used up. The
+// name, the queue and the reason are in its card.
+function printerState(p, since, popupShown) {
+  const problems = printerProblems(p);
+  const done = kitDone(p, popupShown);
+  const media = done ? null : mediaState(p.dnp);
+  const queue = queueState(p);
+  const count = Number(p.queueJobs) || 0;
+
+  const trouble = done ? [] : problems.filter(([, s]) => s === "bad" || s === "warn");
+  const bad = !done && (p.connected === false || trouble.some(([, s]) => s === "bad") || media?.kind === "bad" || queue.stuck);
+  const warn = trouble.length > 0 || media?.kind === "warn" || count > 0;
+  const kind = done ? "muted" : bad ? "bad" : warn ? "warn" : p.connected === true || media ? "ok" : "muted";
+
+  const left = p.dnp?.mediaRemaining;
+  const label = done ? "Terminé" : bad ? "KO"
+    : Number.isFinite(left) ? `${left} / ${count}`
+    : count ? `${count} en file` : "OK";
+
+  const sinceText = done ? null : statusSince(p.dnp?.statusCode, since);
+  return { label, kind, card: () => printerCard(p, problems, kind, { done, since: sinceText, jobs: queue.jobs }) };
+}
+
 function printersCell(boothId, printers, strip, stripMain, since, popupShown = null) {
   const list = shownPrinters(printers);
 
   if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
 
   return el("ul", { class: "printers" }, ...list.map((p) => {
-    const problems = printerProblems(p);
-    const done = kitDone(p, popupShown);
-    const media = done ? null : mediaState(p.dnp);
-    const queue = queueState(p);
-    const count = Number(p.queueJobs) || 0;
-
-    const trouble = done ? [] : problems.filter(([, s]) => s === "bad" || s === "warn");
-    const bad = !done && (p.connected === false || trouble.some(([, s]) => s === "bad") || media?.kind === "bad" || queue.stuck);
-    const warn = trouble.length > 0 || media?.kind === "warn" || count > 0;
-    const kind = done ? "muted" : bad ? "bad" : warn ? "warn" : p.connected === true || media ? "ok" : "muted";
-
-    const left = p.dnp?.mediaRemaining;
-    const label = done ? "Terminé" : bad ? "KO"
-      : Number.isFinite(left) ? `${left} / ${count}`
-      : count ? `${count} en file` : "OK";
-
-    const sinceText = done ? null : statusSince(p.dnp?.statusCode, since);
-    return el("li", {},
-      withCard(el("span", { class: `badge ${kind} card-trigger` }, label),
-        () => printerCard(p, problems, kind, { done, since: sinceText, jobs: queue.jobs })),
-    );
+    const state = printerState(p, since, popupShown);
+    return el("li", {}, withCard(el("span", { class: `badge ${state.kind} card-trigger` }, state.label), state.card));
   }));
+}
+
+// On a phone, one badge for all the booth's printers: the worst of them, or
+// "KO" when the print service is stopped or a driver is missing.
+function printersPhoneBadge(s, since) {
+  const states = shownPrinters(s.printers).map((p) => printerState(p, since, s.printerAlert));
+  const spooler = s.spooler && String(s.spooler).toLowerCase() !== "running";
+  const drivers = driverChecks(s.drivers, s.printers);
+  const rank = { bad: 0, warn: 1, ok: 2, muted: 3 };
+  const worst = [...states].sort((a, b) => rank[a.kind] - rank[b.kind])[0];
+  const broken = spooler || drivers.length > 0;
+  const card = () => el("div", {},
+    broken ? el("div", { class: "card" },
+      el("div", { class: "card-head" }, "Impression", badge("KO", "bad")),
+      problemList([spooler && `Service d'impression Windows : ${s.spooler}`, ...drivers.map((li) => li.textContent || flattenText(li))].filter(Boolean), [])) : null,
+    ...states.map((st) => st.card()));
+  if (!worst && !broken) return el("span", { class: "hint" }, "Aucune");
+  const label = broken && worst?.kind !== "bad" ? "KO" : worst.label;
+  const kind = broken ? "bad" : worst.kind;
+  return withCard(el("span", { class: `badge ${kind} card-trigger` }, label), card);
+}
+
+// The text of a node built by el(), for a card line.
+function flattenText(node) {
+  if (node == null) return "";
+  if (typeof node === "string") return node;
+  return [...(node.childNodes || node.children || [])].map(flattenText).join("") || node.textContent || "";
 }
 
 // Type: chosen once in the dashboard, then read-only.
@@ -1066,8 +1095,14 @@ function programsCell(s, type) {
       el("div", { class: "card-head" }, "Programmes", wrong ? badge(`${wrong} point${wrong > 1 ? "s" : ""} à voir`, items.some((li) => li.dataset.kind === "bad") ? "bad" : "warn") : badge("OK", "ok")),
       el("ul", { class: "checks card-checks" }, ...items));
   };
-  return withCard(el("div", { class: "card-trigger" },
-    notFine.length ? el("ul", { class: "checks" }, ...notFine) : badge("OK", "ok")), card);
+  // On a phone, a single badge: "Error" when a check failed, "Update" when one
+  // is to watch, "OK" otherwise.
+  const worst = notFine.some((li) => li.dataset.kind === "bad") ? ["Error", "bad"]
+    : notFine.some((li) => li.dataset.kind === "warn") ? ["Update", "warn"] : ["OK", "ok"];
+  return el("div", {},
+    withCard(el("div", { class: "card-trigger desk-only" },
+      notFine.length ? el("ul", { class: "checks" }, ...notFine) : badge("OK", "ok")), card),
+    withCard(el("span", { class: `badge ${worst[1]} card-trigger phone-only` }, worst[0]), card));
 }
 
 // Network used to reach the internet (agent >= 1.7.0).
@@ -1175,7 +1210,15 @@ function cameraCell(camera, popupShown) {
     ])));
   return withCard(el("div", { class: "card-trigger" },
     camera.ok ? badge(camera.expected, "ok")
-      : el("ul", { class: "printers" }, el("li", {}, badge("Absente", "bad"), el("span", {}, camera.expected)))), card);
+      : el("ul", { class: "printers" }, el("li", {}, badge("Absente", "bad"), el("span", { class: "desk-only" }, camera.expected)))), card);
+}
+
+// On a phone each row is a card and each cell a line: its column's name on
+// the left (data-label), what it shows on the right.
+function labelledCell(label, props, ...children) {
+  const td = el("td", props, el("div", { class: "cell-body" }, ...children));
+  td.dataset.label = label;
+  return td;
 }
 
 function boothRow(booth) {
@@ -1203,19 +1246,22 @@ function boothRow(booth) {
     el("td", { class: "nowrap" }, withCard(el("div", { class: "card-trigger" },
       state,
       el("div", { class: "hint" }, formatAge(booth.ageSeconds))), () => networkCard(booth))),
-    // The mother station is no booth: only whether it is online and its PC matter.
+    // The mother station is no booth: only whether it is online and its PC
+    // matter (on a phone, the N/A lines are not shown at all).
     ...(booth.type === "Station mère"
-      ? [1, 2, 3, 4].map(() => el("td", {}, el("span", { class: "hint" }, "N/A")))
+      ? ["Smart Flash", "Caméra", "Imprimantes", "Programmes"].map((label) => labelledCell(label, { class: "na" }, el("span", { class: "hint" }, "N/A")))
       : [
-        el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings)),
-        el("td", {}, cameraCell(s.camera, s.printerAlert)),
-        el("td", { class: "printers-cell" },
-          boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-          printersCell(booth.boothId, s.printers, [], s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
-          el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
-        el("td", {}, programsCell(s, booth.type)),
+        labelledCell("Smart Flash", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings)),
+        labelledCell("Caméra", {}, cameraCell(s.camera, s.printerAlert)),
+        labelledCell("Imprimantes", { class: "printers-cell" },
+          el("div", { class: "desk-only" },
+            boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
+            printersCell(booth.boothId, s.printers, [], s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
+            el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
+          el("div", { class: "phone-only" }, printersPhoneBadge(s, booth.online ? booth.printerSince : null))),
+        labelledCell("Programmes", {}, programsCell(s, booth.type)),
       ]),
-    el("td", {}, healthCell(s.health, booth.type, s.dnpDevices)),
+    labelledCell("Santé PC", {}, healthCell(s.health, booth.type, s.dnpDevices)),
   );
 }
 
@@ -1334,6 +1380,11 @@ async function refresh() {
     // Keep expanded print queues open across refreshes.
     const open = new Set([...document.querySelectorAll("details.jobs[open]")].map((d) => d.dataset.key));
     $("booths").replaceChildren(...booths.map(boothRow));
+    const offline = booths.length - booths.filter((b) => b.online).length;
+    $("show-offline").hidden = offline === 0;
+    $("show-offline").textContent = $("fleet").classList.contains("with-offline")
+      ? "Cacher les machines hors ligne"
+      : `Voir les ${offline} machine${offline > 1 ? "s" : ""} hors ligne`;
     $("stats").replaceChildren(...statsRows(booths));
     if ((currentTab === "history" || currentTab === "stats") && historyData) loadHistory();
     for (const d of document.querySelectorAll("details.jobs")) d.open = open.has(d.dataset.key);
@@ -1971,6 +2022,11 @@ function placeTip(event, ...children) {
 }
 
 let tipFromTap = false;
+$("show-offline").addEventListener("click", () => {
+  $("fleet").classList.toggle("with-offline");
+  refresh();
+});
+
 $("booths").addEventListener("click", (event) => {
   if (event.target.closest?.("button, a, summary, input, select, label")) return;
   const target = event.target.closest?.("[data-card], [title]:not(tr)");

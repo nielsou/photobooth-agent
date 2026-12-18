@@ -356,3 +356,29 @@ body.card-open { overflow: hidden; }
   .history-errors { padding-left: 0; }
   .history-axis > :first-child, .history-axis > .num { display: none; }
 }
+
+/* Phones: one card per booth, only the online ones unless asked; each cell is
+   a line with its column's name. The mother station shows its network and PC. */
+.show-offline { display: none; }
+.phone-only { display: none; }
+@media (max-width: 700px) {
+  #fleet { overflow: visible; }
+  #fleet table, #fleet tbody, #fleet tr, #fleet td { display: block; }
+  #fleet thead { display: none; }
+  #fleet tr { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  #fleet tbody tr:last-child { border-bottom: 0; }
+  #fleet td { padding: 0; border: 0; min-width: 0; }
+  #fleet td.booth { grid-column: 1; font-size: 16px; white-space: normal; }
+  #fleet td.nowrap { grid-column: 2; text-align: right; }
+  #fleet td.nowrap .network { justify-content: flex-end; }
+  #fleet td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 96px 1fr; align-items: start; gap: 10px; }
+  #fleet td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 13px; line-height: 24px; }
+  #fleet td.na { display: none; }
+  #fleet td.printers-cell { min-width: 0; }
+  #fleet tbody tr.offline td:first-child { box-shadow: none; }
+  #fleet tr.offline { box-shadow: inset 3px 0 0 var(--bad); }
+  #fleet:not(.with-offline) tr.offline { display: none; }
+  #fleet .desk-only { display: none; }
+  #fleet .phone-only { display: inline-block; }
+  .show-offline:not([hidden]) { display: block; width: 100%; margin-top: 10px; }
+}
