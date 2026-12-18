@@ -273,7 +273,6 @@ function printersCell(boothId, printers, strip, stripMain, since, popupShown = n
         withCard(el("span", { class: `badge ${kind} printer-name card-trigger` }, p.name || "?"), () => printerCard(p, problems, kind)),
         ...trouble.map(([label, severity]) => badge(label, severity)),
         done ? null : statusSince(p.dnp?.statusCode, since),
-        p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
       ),
       el("div", { class: "printer-line" },
         p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`, done),
@@ -620,8 +619,10 @@ function stripProblemText(problem) {
   return problem;
 }
 
-function stripPrinterBadges(strip) {
-  if (!strip) return [];
+// A setting of LumaBooth, so a line of the Programmes column (no longer a
+// badge next to the printer).
+function stripPrinterCheck(strip) {
+  if (!strip) return null;
   const problems = asList(strip.problems).map(stripProblemText);
   const errors = asList(strip.errors);
   const differences = asList(strip.differences);
@@ -646,12 +647,11 @@ function stripPrinterBadges(strip) {
   ].join("\n");
 
   if (strip.mainCut === "CUT_2INCH") {
-    return [tipBadge("Principale en coupe 2 pouces", "bad", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`)];
+    return check(false, "Imprimante principale en coupe 2 pouces", `L'imprimante principale coupe ses tirages en deux : les photos 4x6 sortiront coupés au milieu.\n\n${title}`);
   }
-  if (!strip.ok) return [tipBadge("Secondaire KO", "bad", explained)];
-  const badges = [tipBadge("Secondaire", "ok", explained)];
-  if (differences.length) badges.push(badge(`${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, "warn"));
-  return badges;
+  if (!strip.ok) return check(false, "Imprimante secondaire (bandelettes) pas prête", explained);
+  if (differences.length) return check("warn", `Imprimante secondaire : ${differences.length} réglage${differences.length > 1 ? "s" : ""} ≠ principale`, explained);
+  return check(true, "Imprimante secondaire (bandelettes)", explained);
 }
 
 // The booth type's printer plugged in but without a print queue (agent
@@ -938,21 +938,133 @@ function stickerPacksCheck(packs) {
   return { ok: true, name: "Stickers", late: missing.length > 0, title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
 }
 
-function programItems(s, type) {
+// The Programmes card: one line per thing, fine or not (the cell groups them).
+// Like groupChecks, but each part on a line of its own.
+function splitChecks(...parts) {
+  return parts.filter(Boolean).map((p) => typeof p === "string"
+    ? check(null, `${p} : pas d'info`, "La borne ne l'a pas encore dit : son agent vient de démarrer, ou sa version est trop ancienne")
+    : p.ok === true ? check(p.badge || p.late ? "warn" : true, p.name, p.title, ...(p.badge ? [p.badge] : []))
+    : check(p.ok, p.text, p.title));
+}
+
+// One line per program: LumaBooth with its window, the agent.
+function versionChecks(s) {
+  const isLate = ([name, version]) => Boolean(newestVersions[name]) && versionBefore(version, newestVersions[name]);
+  const apps = asList(s.software);
+  const lines = programVersions(s).map((part) => {
+    const [name, version] = part;
+    const app = apps.find((a) => a.app === name);
+    const [state, kind] = !app ? [null, "ok"] : !app.running ? ["Fermé", "warn"] : WINDOW_STATES[app.window] || ["Ouvert", "ok"];
+    const title = [
+      `${name} ${version}${isLate(part) ? ` : en retard, la plus récente est ${newestVersions[name]}` : ""}`,
+      app ? (app.running ? `${state} depuis le ${formatDate(app.startedAt)}${app.window ? "" : " (état de la fenêtre inconnu : popup helper absent)"}` : `${name} n'est pas lancé`) : null,
+    ].filter(Boolean).join("\n");
+    return check(isLate(part) || kind !== "ok" ? "warn" : true, `${name} ${shortVersion(version)}`, title, ...(app && kind !== "ok" ? [badge(state, kind)] : []));
+  });
+  if (!s.agentVersion) lines.push(check(false, "Agent ?", "La borne ne dit pas sa version"));
+  return lines;
+}
+
+// Windows firewall rules the booth software needs for fotoShare (agent >=
+// 1.54.0): the agent repairs them; a red line means it could not, or that the
+// check itself failed (agent >= 1.55.0 reports why).
+function firewallChecks(firewall) {
+  if (!firewall) return [];
+  if (firewall.error) return [check(false, "Pare-feu : vérification en échec", `${firewall.error}\nVérifié le ${formatDate(firewall.checkedAt)}`)];
+  const apps = asList(firewall.apps);
+  if (apps.length === 0) return [check(null, "Pare-feu : LumaBooth introuvable", `Vérifié le ${formatDate(firewall.checkedAt)}`)];
+  return apps.map((a) => {
+    const errors = asList(a.errors);
+    const lastFix = asList(a.lastFix);
+    const title = [
+      a.exe,
+      ...errors.map((e) => `Erreur : ${e}`),
+      ...(lastFix.length ? [`Réparé le ${formatDate(a.fixedAt)} :`, ...lastFix.map((f) => `  ${f}`)] : []),
+      `Vérifié le ${formatDate(firewall.checkedAt)}, toutes les 10 min`,
+    ].join("\n");
+    return errors.length
+      ? check(false, `Pare-feu ${a.app} : non réparé`, title)
+      : check(true, `Pare-feu ${a.app}`, title);
+  });
+}
+
+// Kiosk settings applied at power-on on booths (agent >= 1.22.0).
+const KIOSK_PARTS = { power: "veille et écran", updates: "redémarrages Windows Update", oobe: "écrans de configuration après mise à jour", scaling: "échelle d'affichage 100 %", users: "écran de veille et notifications", shortcuts: "raccourci de démarrage", autostart: "logiciel photo au démarrage", password: "compte sans mot de passe", performance: "mode Meilleures performances" };
+
+function kioskCheck(kiosk) {
+  if (!kiosk) return null;
+  const errors = asList(kiosk.errors);
+  const title = [
+    `Appliqué le ${formatDate(kiosk.appliedAt)}`,
+    ...asList(kiosk.done).map((part) => `OK : ${KIOSK_PARTS[part] || part}`),
+    ...errors.map((error) => `ERREUR ${error}`),
+    kiosk.shortcutsFixed ? `${kiosk.shortcutsFixed} raccourci(s) passé(s) en maximisé` : null,
+    kiosk.autostart ? `Démarrage : ${kiosk.autostart}` : null,
+  ].filter(Boolean).join("\n");
+  return check(errors.length === 0, errors.length ? `Mode kiosque : ${errors.length} erreur${errors.length > 1 ? "s" : ""}` : "Mode kiosque", title);
+}
+
+// Apps and programs removed from booths at power-on (agent >= 1.25.0).
+function cleanupCheck(cleanup) {
+  if (!cleanup) return null;
+  const removed = asList(cleanup.removed);
+  const errors = asList(cleanup.errors);
+  const title = [
+    `Vérifié le ${formatDate(cleanup.at)}`,
+    removed.length ? `Retiré : ${removed.join(", ")}` : "Rien à retirer",
+    ...errors.map((error) => `ERREUR ${error}`),
+  ].join("\n");
+  return check(errors.length === 0, errors.length ? `Nettoyage de Windows : ${errors.length} erreur${errors.length > 1 ? "s" : ""}` : "Nettoyage de Windows", title);
+}
+
+// Settings the agent forces into the booth's event files (agent >= 1.53.0).
+function eventSettingsCheck(settings) {
+  if (!settings) return null;
+  const forced = asList(settings.settings);
+  if (!forced.length) return null;
+  const events = Number(settings.events) || 0;
+  const ok = Number(settings.ok) || 0;
+  const failed = asList(settings.failed);
+  const title = [
+    ...forced.map((s) => `Forcé dans chaque event : ${s}`),
+    `${Number(settings.fixed) || 0} fichier(s) réécrit(s) depuis le démarrage de l'agent`,
+    ...failed.map((f) => `ERREUR ${f.file} : ${f.error}`),
+  ].join("\n");
+  const label = `Réglages forcés des events (${forced.length})`;
+  if (events === 0) return check(true, `${label} : aucun event sur la borne`, title);
+  if (ok < events) return check(false, `${label} : ${ok}/${events} events`, title);
+  return check(true, `${label} : ${events} event${events > 1 ? "s" : ""}`, title);
+}
+
+// Every printer driver the booth type needs, installed or not.
+function allDriverChecks(drivers) {
+  return asList(drivers).filter((d) => !/arduino/i.test(d.name || "")).map((d) => d.installed
+    ? check(true, `Pilote ${d.name}`)
+    : d.manual ? check(false, `Pilote ${d.name} : à installer à la main`, "Pas installé automatiquement par l'agent")
+    : check(false, `Pilote ${d.name} : ${d.error ? "erreur" : "manquant"}`, d.error || ""));
+}
+
+function programItems(s, type, split = false) {
   // Only what this booth is expected to report.
   const known = Boolean(type && s.agentVersion);
   const kiosk = known && type !== "Station mère";
-  return [
-    versionsCheck(s),
-    ...groupChecks(
+  const group = split ? splitChecks : groupChecks;
+  const items = [
+    ...(split ? versionChecks(s) : [versionsCheck(s)]),
+    ...group(
       videoCheck(s.startScreenVideo, s.software) || (known && "Vidéo"),
       fontsCheck(s.fonts, s.templateFonts) || (known && "Polices"),
       stickerPacksCheck(s.stickerPacks) || (known && "Stickers")),
-    ...groupChecks(...installChecks(s.installs), chromeCheck(s.chromeUpdate) || (kiosk && "Chrome")),
+    ...group(...installChecks(s.installs), chromeCheck(s.chromeUpdate) || (kiosk && "Chrome")),
     ...printerSetupChecks(s.printerSetup, s.printerRepair),
+    stripPrinterCheck(s.stripPrinter),
     displaysCheck(s.displays),
     autoLogonCheck(s.autoLogon),
-  ].filter(Boolean);
+  ];
+  // Checked at every power-on, fine on nearly every booth: in the card, and
+  // in the cell only when they failed. A missing driver is in the printers column.
+  const more = [...firewallChecks(s.firewall), kioskCheck(s.kiosk), cleanupCheck(s.cleanup), eventSettingsCheck(s.eventSettings)];
+  return [...items, ...more.filter((li) => li && (split || li.dataset.kind === "bad")), ...(split ? allDriverChecks(s.drivers) : [])].filter(Boolean);
 }
 
 // "OK" when every line is fine, else the lines that are not; all of them, with
@@ -960,7 +1072,7 @@ function programItems(s, type) {
 function programsCell(s, type) {
   const notFine = programItems(s, type).filter((li) => li.dataset.kind !== "ok");
   const card = () => {
-    const items = programItems(s, type);
+    const items = programItems(s, type, true);
     const wrong = items.filter((li) => li.dataset.kind !== "ok").length;
     // A phone has no hover: what a line's tooltip says, written under it.
     for (const li of items) if (li.title) li.append(el("div", { class: "card-note" }, li.title));
@@ -1116,7 +1228,7 @@ function boothRow(booth) {
     el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
-      printersCell(booth.boothId, s.printers, stripPrinterBadges(s.stripPrinter), s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
+      printersCell(booth.boothId, s.printers, [], s.stripPrinter?.main, booth.online ? booth.printerSince : null, s.printerAlert),
       el("ul", { class: "checks" }, ...driverChecks(s.drivers, s.printers))),
     el("td", {}, programsCell(s, booth.type)),
     el("td", {}, healthCell(s.health, booth.type, s.dnpDevices)),
@@ -1903,24 +2015,27 @@ $("booths").addEventListener("click", (event) => {
   if (!card) return;
   // In the middle of the screen, with a cross to close it.
   const tip = $("tip");
-  const close = el("button", { type: "button", class: "card-close", ariaLabel: "Fermer", onclick: () => { tipFromTap = false; tip.classList.remove("tapped"); hideTip(); } }, "×");
+  const close = el("button", { type: "button", class: "card-close", ariaLabel: "Fermer", onclick: () => { tipFromTap = false; tip.classList.remove("tapped"); document.body.classList.remove("card-open"); hideTip(); } }, "×");
   tip.replaceChildren(close, card);
   tip.classList.add("tapped");
   tip.style.left = "";
   tip.style.top = "";
   tip.hidden = false;
+  tip.scrollTop = 0;
+  document.body.classList.add("card-open");
   tipFromTap = true;
   event.stopPropagation();
 });
-// Not from inside the card: opening "the other sensors" or scrolling it.
+// Closed by its cross or a tap outside it, never by scrolling; the page
+// behind does not scroll while it is open.
 const closeTappedTip = (event) => {
   if (!tipFromTap || $("tip").contains?.(event?.target)) return;
   tipFromTap = false;
   $("tip").classList.remove("tapped");
+  document.body.classList.remove("card-open");
   hideTip();
 };
 document.addEventListener("click", closeTappedTip);
-document.addEventListener("scroll", closeTappedTip, { capture: true, passive: true });
 
 function historyAxis(start, end, ticks) {
   return el("div", { class: "history-row history-axis" },

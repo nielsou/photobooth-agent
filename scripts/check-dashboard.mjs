@@ -220,17 +220,25 @@ const rows = `${cells} ${tapped.join(" ")}`.replace(/\s+/g, " ");
 for (const hidden of ["dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "COM7", "Script OK", "Salle"]) {
   if (cells.includes(hidden)) throw new Error(`should only be behind a tap: ${hidden}`);
 }
+if (!cells.includes("Imprimante secondaire (bandelettes) pas prête") || cells.includes("Secondaire KO")) throw new Error("secondary printer: a Programmes line");
 for (const expected of ["Programmes", "Smart Flash", "Port COM7", "Network", "Réseau Salle", "Signal Wi-Fi 35 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the cards: ${expected} in ${tapped.join(" | ").slice(0, 1500)}`);
 }
-for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1", "LumaBooth 1.2", "Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 const late = [];
 const collect = (node) => { if (node?.className === "late") late.push(flatten(node)); for (const child of node?.children || []) collect(child); };
 collect(document.getElementById("booths"));
 if (!late.includes("Stickers")) throw new Error(`stickers not in orange: ${late}`);
-for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable", "Appareil photo non détecté", "LumaBooth a planté"]) {
+// Power-on checks that failed show in the cell; when fine, only in the card.
+for (const failed of ["Pare-feu dslrBooth : non réparé", "Mode kiosque : 1 erreur", "Nettoyage de Windows : 1 erreur", "Réglages forcés des events (3) : 41/42 events"]) {
+  if (!cells.includes(failed)) throw new Error(`a failed check belongs in the cell: ${failed}`);
+}
+for (const fine of ["Pare-feu LumaBooth", "Pilote DP-DS620"]) {
+  if (cells.includes(fine) || !rows.includes(fine)) throw new Error(`a fine check is only in the card: ${fine}`);
+}
+for (const removed of ["Prête", "Plein écran", "introuvable", "Appareil photo non détecté", "LumaBooth a planté"]) {
   if (cells.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 

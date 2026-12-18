@@ -333,7 +333,8 @@ tr.offline .mark, tr.offline .late { color: var(--muted); }
 .card .card-checks { font-size: 12px; gap: 6px; }
 .card .card-checks li { flex-wrap: wrap; white-space: normal; }
 .card .card-checks .card-note { flex-basis: 100%; white-space: pre-line; padding-left: 16px; }
-#tip.tapped { max-height: calc(100vh - 32px); overflow: auto; }
+#tip.tapped { max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+body.card-open { overflow: hidden; }
 .card-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .card-problems li { padding: 5px 9px; border-radius: 6px; font-weight: 600; }
 .card-problems li.bad { color: var(--bad); background: var(--bad-bg); }
