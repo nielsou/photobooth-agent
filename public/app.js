@@ -266,12 +266,11 @@ function printersCell(boothId, printers, strip, stripMain, since, popupShown = n
     const trouble = done ? [["Impressions terminées", "muted"]] : problems.filter(([, s]) => s === "bad" || s === "warn");
     const kind = done ? "muted" : trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
       : p.connected === true ? "ok" : "muted";
-    const title = [p.name, ...problems.map(([label]) => label)].filter(Boolean).join(" · ");
 
     // Two lines on phones (name + state / prints left + queue), one on desktop.
     return el("li", {},
       el("div", { class: "printer-line" },
-        el("span", { class: `badge ${kind} printer-name`, title }, p.name || "?"),
+        withCard(el("span", { class: `badge ${kind} printer-name card-trigger` }, p.name || "?"), () => printerCard(p, problems, kind)),
         ...trouble.map(([label, severity]) => badge(label, severity)),
         done ? null : statusSince(p.dnp?.statusCode, since),
         p.default ? el("span", { class: "star", title: "Imprimante par défaut de Windows" }, "★") : null,
@@ -340,6 +339,7 @@ function arduinoCell(boards, lights, smartFlash, settings) {
   const plugged = list.filter((board) => board.present);
   const shown = plugged.length ? plugged : list;
 
+  // The badge alone; the board, its port and the script on a tap.
   return el("ul", { class: "printers" }, ...shown.map((board) => {
     const [label, kind] = !board.present ? ["Débranchée", "warn"]
       : board.driverMissing ? ["Pilote manquant", "bad"]
@@ -348,11 +348,31 @@ function arduinoCell(boards, lights, smartFlash, settings) {
       : Number.isInteger(lights?.min) && Number.isInteger(lights?.max) ? [`${lights.min} → ${lights.max}`, "ok"]
       : settings ? [`${settings.min} → ${settings.max}`, "muted"]
       : ["…", "muted"];
-    return el("li", { title: `${board.name || "?"} (${board.usbId || "?"})` },
-      badge(label, kind),
-      el("span", {}, board.com || board.name || "?"),
-    );
+    return el("li", {}, withCard(el("span", { class: "card-trigger" }, badge(label, kind)),
+      () => arduinoCard(board, lights, smartFlash, settings, scriptError, label, kind)));
   }));
+}
+
+function arduinoCard(board, lights, smartFlash, settings, scriptError, label, kind) {
+  const range = lightsFixed(lights, smartFlash) ? "Fixes à 100 %"
+    : Number.isInteger(lights?.min) ? `${lights.min} → ${lights.max}`
+    : settings ? `${settings.min} → ${settings.max} (pas encore confirmé par la borne)` : "pas encore dit par la borne";
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" }, "Smart Flash", badge(label, kind)),
+    problemList([!board.present ? null : board.driverMissing ? "pilote de la carte manquant" : null, scriptError ? `script : ${scriptError}` : null].filter(Boolean), board.present ? [] : ["carte débranchée"]),
+    cardSection("Carte Arduino", cardRows([
+      ["Branchée", board.present ? "✓ Oui" : "✗ Non"],
+      ["Port", board.com || "aucun"],
+      ["Pilote", board.driverMissing ? "✗ Manquant" : "✓ Installé"],
+      board.name && ["Nom", board.name],
+      board.usbId && ["USB", board.usbId],
+    ])),
+    cardSection("Lumières", cardRows([
+      ["Smart Flash", smartFlash === false ? "OFF (générateur : toujours à 100 %)" : "ON"],
+      ["Puissance", range],
+      lights && ["Script", lights.missing ? "✗ Absent" : scriptError ? `✗ ${scriptError}` : `✓ OK${lights.com ? ` (${lights.com})` : ""}`],
+      lights?.path && ["Fichier", lights.path],
+    ])));
 }
 
 // Smart Flash on/off (booth.smartFlash, server side): off, the lights script
@@ -428,24 +448,19 @@ function lightsError(lights, boards) {
   return null;
 }
 
-function lightsNote(lights, boards) {
-  if (!lights) return null;
-  const error = lightsError(lights, boards);
-  const title = `${lights.path}${lights.com ? ` (${lights.com})` : ""}${error ? ` : ${error}` : ""}`;
-  return el("div", { class: "hint", title }, error ? "Erreur de script" : "Script OK");
-}
-
 // "Programmes" column: one line per thing the agent installs or checks,
 // a green check when it is fine, a red cross when it is not.
 function check(ok, text, title, ...extra) {
   // Mark and text never split over two lines; only the badge may wrap.
   const [kind, mark] = ok === "warn" ? ["warn", "!"] : ok == null ? ["unknown", "?"] : ok ? ["ok", "✓"] : ["bad", "✗"];
-  return el("li", { class: "check", title: title || "" },
+  const li = el("li", { class: "check", title: title || "" },
     el("span", { class: "check-label" },
       el("span", { class: `mark ${kind}` }, mark),
       " ",
       text),
     ...extra);
+  li.dataset.kind = kind;
+  return li;
 }
 
 // Several checks on one line: the ones that are fine share it, named one after
@@ -894,29 +909,11 @@ function healthCell(h, type, devices) {
   if (sensors.some((s) => s.verdict?.humid)) warn.push("imprimante : air trop humide");
   if (h.memoryUsed >= limits.memoryFull) warn.push(`mémoire pleine à ${h.memoryUsed} %`);
 
-  const events = (label, e) => (e ? `${label} : ${e.count}${e.last ? `, le dernier le ${formatDate(e.last)}` : ""}` : `${label} : non lu`);
-  const title = [
-    h.processor ? `${h.processor}${h.processorCores ? `, ${h.processorCores} cœurs` : ""}${Number.isFinite(h.processorLoad) ? `, occupé à ${h.processorLoad} %` : ""}` : null,
-    h.memoryGB ? `Mémoire : ${h.memoryUsed} % de ${Math.round(h.memoryGB)} Go` : null,
-    h.diskGB ? `Disque : ${h.diskFreeGB} Go libres sur ${h.diskGB}` : null,
-    ...disks.map((d) => [d.name, d.health === "Healthy" ? "bon état" : d.health, Number.isFinite(d.wear) ? `usé à ${d.wear} %` : null, d.temperature ? `${d.temperature} °C` : null, d.powerOnHours ? `${d.powerOnHours} h de service` : null].filter(Boolean).join(" · ")),
-    h.bestPerformance === true ? "Windows : mode « Meilleures performances »" : h.bestPerformance === false ? "Windows : pas en mode « Meilleures performances », que LumaBooth recommande" : null,
-    h.bootedAt ? `Windows démarré le ${formatDate(h.bootedAt)}` : null,
-    "Sur 30 jours :",
-    events("Écrans bleus", h.blueScreens),
-    events("Coupures de courant ou blocages", h.powerLosses),
-    events("Erreurs du disque", h.diskErrors),
-    events("Plantages de LumaBooth", h.appCrashes),
-    ...sensors.filter((s) => s.verdict).map(({ verdict: v }) => `Avis de l'imprimante sur la température et l'humidité (${v.raw}) : ${[v.headHot && "tête chaude", v.mediaCold && "papier trop froid", v.humid && "air trop humide"].filter(Boolean).join(", ") || "tout va bien"}`),
-    ...sensors.map((s) => `Capteurs de l'imprimante (mesures brutes, ni °C ni %) : tête ${s.head ?? "?"}, papier ${s.media ?? "?"}, humidité ${s.humidity || "?"}`),
-    `Relevé le ${formatDate(h.checkedAt)}`,
-  ].filter(Boolean).join("\n");
-
   const line = (ok) => (text) => check(ok, text[0].toUpperCase() + text.slice(1));
-  return el("div", { title },
+  return withCard(el("div", { class: "card-trigger" },
     bad.length || warn.length
       ? el("ul", { class: "checks wrap" }, ...[...new Set(bad)].map(line(false)), ...[...new Set(warn)].map(line("warn")))
-      : badge("OK", "ok"));
+      : badge("OK", "ok")), () => healthCard(h, bad, warn, sensors, recent));
 }
 
 // The sticker packs the booth keeps, so that an event does not carry them
@@ -941,11 +938,11 @@ function stickerPacksCheck(packs) {
   return { ok: true, name: "Stickers", late: missing.length > 0, title: `${held.length} pack${held.length > 1 ? "s" : ""} de stickers\n${title}` };
 }
 
-function programsCell(s, type) {
+function programItems(s, type) {
   // Only what this booth is expected to report.
   const known = Boolean(type && s.agentVersion);
   const kiosk = known && type !== "Station mère";
-  const items = [
+  return [
     versionsCheck(s),
     ...groupChecks(
       videoCheck(s.startScreenVideo, s.software) || (known && "Vidéo"),
@@ -956,7 +953,23 @@ function programsCell(s, type) {
     displaysCheck(s.displays),
     autoLogonCheck(s.autoLogon),
   ].filter(Boolean);
-  return el("ul", { class: "checks" }, ...items);
+}
+
+// "OK" when every line is fine, else the lines that are not; all of them, with
+// their details, on a tap.
+function programsCell(s, type) {
+  const notFine = programItems(s, type).filter((li) => li.dataset.kind !== "ok");
+  const card = () => {
+    const items = programItems(s, type);
+    const wrong = items.filter((li) => li.dataset.kind !== "ok").length;
+    // A phone has no hover: what a line's tooltip says, written under it.
+    for (const li of items) if (li.title) li.append(el("div", { class: "card-note" }, li.title));
+    return el("div", { class: "card" },
+      el("div", { class: "card-head" }, "Programmes", wrong ? badge(`${wrong} point${wrong > 1 ? "s" : ""} à voir`, items.some((li) => li.dataset.kind === "bad") ? "bad" : "warn") : badge("OK", "ok")),
+      el("ul", { class: "checks card-checks" }, ...items));
+  };
+  return withCard(el("div", { class: "card-trigger" },
+    notFine.length ? el("ul", { class: "checks" }, ...notFine) : badge("OK", "ok")), card);
 }
 
 // Network used to reach the internet (agent >= 1.7.0).
@@ -989,27 +1002,39 @@ function networkQuality(n) {
 function networkCell(s) {
   const n = s.network;
 
-  if (!n) return s.internet === false ? badge("Pas d'internet", "bad") : el("span", { class: "hint" }, "?");
+  if (!n) return s.internet === false ? badge("Pas d'internet", "bad") : badge("OK", "ok");
 
   const label = NETWORK_TYPES[n.type] || n.type;
-
   if (s.internet === false) return badge(`${label} · pas d'internet`, "bad");
 
+  // Fine: the connection and its latency ("Câble · 26 ms"); else what is wrong.
   const [kind, reasons] = networkQuality(n);
-  const text = Number.isFinite(n.latencyMs) ? `${label} · ${n.latencyMs} ms` : label;
-  const title = [
-    ...reasons,
-    n.description,
-    n.linkSpeed,
-    n.signal != null ? `signal ${n.signal} %` : null,
-    n.heartbeatMs != null ? `envoi dashboard ${n.heartbeatMs} ms` : null,
-  ].filter(Boolean).join(" · ");
+  return kind === "ok" ? badge(Number.isFinite(n.latencyMs) ? `${label} · ${n.latencyMs} ms` : label, "ok")
+    : el("span", { class: "network" }, badge(`${label} · ${reasons[0]}`, kind), reasons.length > 1 ? el("span", { class: "hint" }, reasons.slice(1).join(" · ")) : null);
+}
 
-  return el("span", { class: "network", title },
-    badge(text, kind),
-    n.name ? el("span", { class: "hint" }, n.name) : null,
-    reasons.length ? el("span", { class: "hint" }, reasons[0]) : null,
-  );
+function networkCard(booth) {
+  const s = booth.status || {};
+  const n = s.network;
+  const [kind, reasons] = n ? networkQuality(n) : ["ok", []];
+  const state = !booth.online ? ["Hors ligne", "bad"] : s.internet === false ? ["Pas d'internet", "bad"] : kind === "ok" ? ["OK", "ok"] : [kind === "bad" ? "Mauvais" : "Moyen", kind];
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" }, "Network", badge(...state)),
+    problemList(kind === "bad" ? reasons : [], kind === "warn" ? reasons : []),
+    n ? cardSection("Connexion", cardRows([
+      ["Type", NETWORK_TYPES[n.type] || n.type || "?"],
+      n.name && ["Réseau", n.name],
+      n.signal != null && ["Signal Wi-Fi", cardMeter(n.signal, `${n.signal} %`, n.signal < 25 ? "bad" : n.signal < 50 ? "warn" : "ok")],
+      Number.isFinite(n.latencyMs) && ["Latence", `${n.latencyMs} ms`],
+      Number.isFinite(n.packetLoss) && ["Perte", `${n.packetLoss} %`],
+      n.linkSpeed && ["Débit de la carte", n.linkSpeed],
+      n.description && ["Carte réseau", n.description],
+      n.heartbeatMs != null && ["Envoi au dashboard", `${n.heartbeatMs} ms`],
+      n.failedHeartbeats > 0 && ["Envois ratés", String(n.failedHeartbeats)],
+    ])) : null,
+    cardSection("Dashboard", cardRows([
+      ["Dernières nouvelles", `${formatDate(booth.receivedAt)} (${formatAge(booth.ageSeconds)})`],
+    ])));
 }
 
 // Printer alert popups shown on the booth screen (agent >= 1.10.0).
@@ -1066,7 +1091,7 @@ function boothRow(booth) {
   // last known status, shown grey.
   let state;
   if (booth.online) {
-    state = s.network || s.internet === false ? networkCell(s) : badge("En ligne", "ok");
+    state = networkCell(s);
   } else {
     state = badge("Hors ligne", "bad");
     state.classList.add("keep");
@@ -1080,10 +1105,10 @@ function boothRow(booth) {
       renameState(booth) ? el("div", { class: "hint" }, renameState(booth)) : null,
       stolenNote(booth.stolen)),
     el("td", {}, typeCell(booth)),
-    el("td", { class: "nowrap", title: formatDate(booth.receivedAt) },
+    el("td", { class: "nowrap" }, withCard(el("div", { class: "card-trigger" },
       state,
-      el("div", { class: "hint" }, formatAge(booth.ageSeconds))),
-    el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings), lightsNote(s.lights, s.arduino)),
+      el("div", { class: "hint" }, formatAge(booth.ageSeconds))), () => networkCard(booth))),
+    el("td", {}, arduinoCell(s.arduino, s.lights, booth.smartFlash, booth.lightsSettings)),
     el("td", {}, cameraCell(s.camera, s.printerAlert)),
     el("td", { class: "printers-cell" },
       boothPrinterNotes(s.spooler, s.printerAlert || (s.paperOutPopup ? "paper" : null)),
@@ -1747,28 +1772,143 @@ function historyStrip(name, intervals, errors, start, end, ticks) {
 }
 
 function showTip(event, title, lines) {
-  const tip = $("tip");
-  tip.replaceChildren(el("strong", {}, title), ...lines.map((line) => el("div", {}, line)));
-  tip.hidden = false;
-  const width = tip.offsetWidth;
-  tip.style.left = `${Math.max(8, Math.min(event.clientX + 12, innerWidth - width - 8))}px`;
-  tip.style.top = `${event.clientY + 16 + tip.offsetHeight > innerHeight ? event.clientY - tip.offsetHeight - 12 : event.clientY + 16}px`;
+  $("tip").classList.remove("tapped");
+  tipFromTap = false;
+  placeTip(event, el("strong", {}, title), ...lines.map((line) => el("div", {}, line)));
 }
 
 function hideTip() { $("tip").hidden = true; }
 
 // A phone has no hover: in the booths table, a tap on a badge or a line shows
-// what its tooltip says, until the next tap or scroll.
+// its details, until the next tap or scroll. The PC health and printer badges
+// open a card built for them; anything else, what its tooltip says.
+const detailCards = new WeakMap();
+function withCard(node, build) {
+  node.dataset.card = "1";
+  detailCards.set(node, build);
+  return node;
+}
+
+const cardSection = (title, ...children) => el("section", { class: "card-section" }, el("h4", {}, title), ...children);
+const cardRows = (rows) => el("dl", { class: "card-rows" },
+  ...rows.filter(Boolean).flatMap(([label, value]) => [el("dt", {}, label), el("dd", {}, value)]));
+const cardTile = (value, label, kind = "", note = null) => el("div", { class: `card-tile ${kind}` },
+  el("b", {}, value), el("span", {}, label), note ? el("small", {}, note) : null);
+// A bar from 0 to 100 %, colored by its state.
+const cardMeter = (percent, text, kind = "ok") => el("div", { class: "card-meter-value" },
+  el("div", { class: `card-meter ${kind}` }, el("span", { style: `width:${Math.max(2, Math.min(100, percent))}%` })),
+  el("span", {}, text));
+const shortDate = (iso) => (iso ? `${formatDay(Date.parse(iso))} ${formatHour(Date.parse(iso))}` : "");
+
+// The printer's sensors and its own verdict (agent >= 1.70.0 / 1.72.0).
+function sensorsSection(sensors) {
+  if (!sensors) return null;
+  const verdict = verdictText(sensors.verdict?.raw);
+  const others = Object.entries(parseSensorText(sensors.raw)).filter(([key]) => !["HDT", "MDT", "HMD"].includes(key));
+  const tiles = [[sensors.head, "Tête"], [sensors.media, "Papier"], [sensors.humidity || null, "Humidité"]]
+    .filter(([value]) => Number.isFinite(value)).map(([value, label]) => cardTile(value, label));
+  return cardSection("Capteurs de l'imprimante",
+    verdict ? el("div", { class: "card-line" }, "Son avis : ", badge(verdict, verdict === "tout va bien" ? "ok" : "warn")) : null,
+    tiles.length ? el("div", { class: "card-tiles three" }, ...tiles) : null,
+    others.length ? el("details", { class: "card-more" }, el("summary", {}, `Les ${others.length} autres capteurs`),
+      cardRows(others.map(([key, value]) => [sensorName(key), `${value}`]))) : null,
+    el("p", { class: "card-note" }, `Mesures brutes, ni °C ni % ni volts : leur évolution est dans l'onglet Historique.${sensors.at ? ` Mesuré ${shortDate(sensors.at)}.` : ""}`));
+}
+
+function problemList(bad, warn) {
+  if (!bad.length && !warn.length) return null;
+  const line = (kind) => (text) => el("li", { class: kind }, text[0].toUpperCase() + text.slice(1));
+  return el("ul", { class: "card-problems" }, ...[...new Set(bad)].map(line("bad")), ...[...new Set(warn)].map(line("warn")));
+}
+
+function healthCard(h, bad, warn, sensors, recent) {
+  const limits = healthLimits;
+  const head = el("div", { class: "card-head" }, "Santé du PC",
+    bad.length || warn.length ? badge(`${new Set([...bad, ...warn]).size} point${new Set([...bad, ...warn]).size > 1 ? "s" : ""} à voir`, bad.length ? "bad" : "warn") : badge("OK", "ok"));
+  const processor = String(h.processor || "").replace(/\((R|TM)\)/g, "").replace(/^\d+(st|nd|rd|th) Gen /, "").replace(/ CPU.*$| @.*$/, "").replace(/\s+/g, " ").trim();
+  const diskUsed = h.diskGB ? 100 * (1 - h.diskFreeGB / h.diskGB) : null;
+  const diskKind = h.diskFreeGB < limits.diskFreeBad ? "bad" : h.diskFreeGB < limits.diskFreeWarn ? "warn" : "ok";
+  const counter = (label, e, kind) => !e ? cardTile("?", label, "", "non lu")
+    : cardTile(e.count, label, e.count && recent(e) ? kind : "", e.last && e.count ? `dernier ${shortDate(e.last)}` : null);
+
+  return el("div", { class: "card" }, head, problemList(bad, warn),
+    cardSection("Ordinateur", cardRows([
+      processor && ["Processeur", `${processor}${h.processorCores ? ` · ${h.processorCores} cœurs` : ""}`],
+      Number.isFinite(h.processorLoad) && ["Occupé", cardMeter(h.processorLoad, `${h.processorLoad} %`)],
+      h.memoryGB && ["Mémoire", cardMeter(h.memoryUsed, `${h.memoryUsed} % de ${Math.round(h.memoryGB)} Go`, h.memoryUsed >= limits.memoryFull ? "warn" : "ok")],
+      diskUsed !== null && ["Disque", cardMeter(diskUsed, `${h.diskFreeGB} Go libres sur ${h.diskGB}`, diskKind)],
+      ...asList(h.disks).map((d) => ["", [d.name, d.health === "Healthy" ? "bon état" : d.health, Number.isFinite(d.wear) ? `usé à ${d.wear} %` : null, d.temperature ? `${d.temperature} °C` : null].filter(Boolean).join(" · ")]),
+      h.bestPerformance != null && ["Windows", h.bestPerformance ? "✓ Meilleures performances" : "✗ Pas en « Meilleures performances »"],
+      h.bootedAt && ["Démarré", shortDate(h.bootedAt)],
+    ])),
+    cardSection("Sur 30 jours", el("div", { class: "card-tiles four" },
+      counter("Écrans bleus", h.blueScreens, "bad"),
+      counter("Coupures ou blocages", h.powerLosses, ""),
+      counter("Erreurs du disque", h.diskErrors, "bad"),
+      counter("Plantages LumaBooth", h.appCrashes, "warn"))),
+    ...sensors.map(sensorsSection),
+    h.checkedAt ? el("p", { class: "card-note" }, `Relevé ${shortDate(h.checkedAt)}`) : null);
+}
+
+function printerCard(p, problems, kind) {
+  const d = p.dnp || {};
+  const queue = Number(p.queueJobs) || 0;
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" }, p.name || "Imprimante", badge(kind === "ok" ? "OK" : kind === "muted" ? "—" : "À voir", kind)),
+    problemList(problems.filter(([, s]) => s === "bad").map(([l]) => l), problems.filter(([, s]) => s === "warn").map(([l]) => l)),
+    cardSection("Imprimante", cardRows([
+      ["Branchée", p.connected === false ? "✗ Non" : `✓ ${p.connection === "usb" ? "USB" : p.connection || "Oui"}`],
+      Number.isInteger(d.statusCode) && ["État", `${dnpLabel(d.statusCode)} (${d.statusCode})`],
+      Number.isFinite(d.mediaRemaining) && ["Tirages restants", String(d.mediaRemaining)],
+      d.media && ["Papier", d.media],
+      ["File d'attente", queue ? `${queue} impression${queue > 1 ? "s" : ""}${p.oldestJobSeconds ? `, la plus vieille depuis ${formatDuration(p.oldestJobSeconds)}` : ""}` : "vide"],
+      p.driver && ["Pilote", p.driver],
+      d.firmware && ["Firmware", d.firmware],
+      p.default && ["Windows", "★ Imprimante par défaut"],
+    ])),
+    sensorsSection(d.sensors));
+}
+
+// Any other tooltip: its first line as the title, "Label : value" lines aligned.
+function titleCard(title) {
+  const lines = String(title).split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const [first, ...rest] = lines;
+  const pairs = rest.map((line) => line.match(/^([^:]{1,40}) : (.+)$/));
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, first),
+    ...rest.map((line, i) => pairs[i] ? cardRows([[pairs[i][1], pairs[i][2]]]) : el("div", { class: "card-line" }, line)));
+}
+
+function placeTip(event, ...children) {
+  const tip = $("tip");
+  tip.replaceChildren(...children);
+  tip.hidden = false;
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  tip.style.left = `${Math.max(8, Math.min(event.clientX + 12, innerWidth - width - 8))}px`;
+  const below = event.clientY + 16;
+  tip.style.top = `${below + height <= innerHeight ? below : Math.max(8, event.clientY - height - 12)}px`;
+}
+
 let tipFromTap = false;
 $("booths").addEventListener("click", (event) => {
-  const target = event.target.closest?.("[title]:not(tr)");
-  if (!target?.title || event.target.closest("button, a, summary, input, select, label")) return;
-  const [first, ...rest] = target.title.split("\n").filter((line) => line.trim());
-  showTip(event, first, rest);
+  if (event.target.closest?.("button, a, summary, input, select, label")) return;
+  const target = event.target.closest?.("[data-card], [title]:not(tr)");
+  if (!target) return;
+  const card = detailCards.has(target) ? detailCards.get(target)() : titleCard(target.title);
+  if (!card) return;
+  placeTip(event, card);
+  $("tip").classList.add("tapped");
   tipFromTap = true;
   event.stopPropagation();
 });
-const closeTappedTip = () => { if (tipFromTap) { tipFromTap = false; hideTip(); } };
+// Not from inside the card: opening "the other sensors" or scrolling it.
+const closeTappedTip = (event) => {
+  if (!tipFromTap || $("tip").contains?.(event?.target)) return;
+  tipFromTap = false;
+  $("tip").classList.remove("tapped");
+  hideTip();
+};
 document.addEventListener("click", closeTappedTip);
 document.addEventListener("scroll", closeTappedTip, { capture: true, passive: true });
 
@@ -1811,6 +1951,20 @@ function historyDays(booth, segments, allErrors, now, start) {
 // counts, neither degrees nor percent, to compare from one time to the next on
 // the same printer. The Citizen CZ-01 measures no humidity (always 0).
 const SENSOR_ROWS = [["HDT", "Tête"], ["MDT", "Papier"], ["HMD", "Humidité"]];
+// Every figure of INFO SENSOR, named as in Gutenprint (backend_dnpds40.c,
+// dnpds40_get_sensors); it converts none of them. RMC / RMR: centre and right
+// going by their letters (Gutenprint has them the other way round).
+const SENSOR_NAMES = {
+  HDT: "Température de la tête", MDT: "Température du papier", HMD: "Humidité",
+  HDV: "Tension de la tête", DC5: "Tension de l'USB",
+  PMK: "Repère du papier", PSZ: "Taille du papier", PNT: "Encoche du papier",
+  PJM: "Capteur de bourrage", PED: "Fin de papier", PET: "Papier vide",
+  RP1: "Fin du rouleau 1", RP2: "Fin du rouleau 2",
+  RML: "Repère du ruban, gauche", RMC: "Repère du ruban, centre", RMR: "Repère du ruban, droite",
+  CSR: "Couleur du ruban, rouge", CSG: "Couleur du ruban, vert", CSB: "Couleur du ruban, bleu",
+};
+const sensorName = (key) => SENSOR_NAMES[key] || key;
+const parseSensorText = (raw) => Object.fromEntries([...String(raw || "").matchAll(/([A-Z][A-Z0-9]{2})[-:= ]+(\d+)/g)].map(([, key, value]) => [key, Number(value)]));
 // Further apart, the booth was off or printing in between: the line breaks.
 const SENSOR_GAP_MS = 2 * 3600000;
 // Read longer before an error, a reading says nothing about it.
@@ -1911,12 +2065,15 @@ function historySensors(booth, record, allErrors, from, to) {
   const samples = sensorSamples(record);
   const shown = samples.filter((s) => s.at >= from && s.at <= to);
   const title = el("div", { class: "sensor-title" }, "Capteurs de l'imprimante",
-    el("span", { class: "hint" }, " · mesures brutes (ni °C ni %), à comparer d'une fois sur l'autre ; en rouge, les bourrages et pannes"));
+    el("span", { class: "hint" }, " · mesures brutes (ni °C ni %), à comparer d'une fois sur l'autre ; en rouge, les bourrages et pannes. Les autres capteurs n'apparaissent que s'ils ont bougé."));
   if (!shown.length) {
     return el("div", { class: "sensors" }, title, el("p", { class: "hint" }, samples.length ? "Aucune mesure sur la période." : "Aucune mesure gardée pour l'instant (suivi depuis le 18 décembre 2026)."));
   }
   const errors = historyErrors(asList(allErrors).filter(([, , error]) => sensorError(error)), from, to);
-  const rows = SENSOR_ROWS.filter(([key]) => shown.some((s) => sensorValue(s, key) !== null)).map(([key, label]) => {
+  const moved = asList(record?.keys).filter((key) => !SENSOR_ROWS.some(([main]) => main === key))
+    .filter((key) => new Set(shown.map((s) => sensorValue(s, key)).filter((v) => v !== null)).size > 1)
+    .map((key) => [key, sensorName(key)]);
+  const rows = [...SENSOR_ROWS, ...moved].filter(([key]) => shown.some((s) => sensorValue(s, key) !== null)).map(([key, label]) => {
     const last = [...shown].reverse().find((s) => sensorValue(s, key) !== null);
     const values = shown.map((s) => sensorValue(s, key)).filter((v) => v !== null);
     return el("div", { class: "history-row" },

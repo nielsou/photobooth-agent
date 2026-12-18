@@ -197,7 +197,7 @@ const globals = {
 };
 
 const run = new Function(...Object.keys(globals),
-  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab, processorBelowSpecs, healthCell, setHistoryPeriod: (p) => { historyPeriod = p; } };`);
+  `${source}\nreturn { refresh, loadConfig, loadHistory, historyIntervals, historyProblems, median, historyOpen, boothRow, showTab, processorBelowSpecs, healthCell, openCard: (node) => detailCards.get(node)?.(), titleCard, printersCell, setHistoryPeriod: (p) => { historyPeriod = p; } };`);
 
 const app = run(...Object.values(globals));
 
@@ -210,7 +210,19 @@ if (rendered !== booths.booths.length) throw new Error(`expected ${booths.booths
 // stickers one is read back from the row it was just drawn into.
 const flatten = (node) =>
   typeof node === "string" ? node : (node.textContent || "") + (node.children || []).map(flatten).join(" ");
-const rows = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
+const cells = flatten(document.getElementById("booths")).replace(/\s+/g, " ");
+// What a tap opens (Network, Smart Flash, printers, Programmes, Santé PC).
+const tapped = [];
+const openAll = (node) => { if (node?.dataset?.card) tapped.push(flatten(app.openCard(node))); for (const child of node?.children || []) openAll(child); };
+openAll(document.getElementById("booths"));
+const rows = `${cells} ${tapped.join(" ")}`.replace(/\s+/g, " ");
+// Fine, so only behind a tap; the port and "Script OK" nowhere in the cells.
+for (const hidden of ["dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "COM7", "Script OK", "Salle"]) {
+  if (cells.includes(hidden)) throw new Error(`should only be behind a tap: ${hidden}`);
+}
+for (const expected of ["Programmes", "Smart Flash", "Port COM7", "Network", "Réseau Salle", "Signal Wi-Fi 35 %"]) {
+  if (!rows.includes(expected)) throw new Error(`missing from the cards: ${expected} in ${tapped.join(" | ").slice(0, 1500)}`);
+}
 for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 tirages - 2 en file", "dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "Retrouvée", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
@@ -352,6 +364,28 @@ if (!kitRow(2).includes("Impressions terminées") || kitRow(2).includes("bloqué
 if (!kitRow(120).includes("(1200)")) throw new Error("a ribbon end with 120 prints left is still an error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 2 }] }), "", "Cinebooth 150 prints used up: no error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 120 }] }), "1200", "ribbon end with prints left: still an error");
+
+// The cards a tap opens in the booths table.
+const healthNode = app.healthCell({ processor: "12th Gen Intel(R) Core(TM) i5-12600H", processorCores: 12, processorLoad: 39, memoryGB: 15.7, memoryUsed: 49, diskGB: 473, diskFreeGB: 423.2,
+  disks: [{ name: "KINGSTON OM8TAP4512K1-A00", health: "Healthy", wear: 0, temperature: 45 }], bestPerformance: true, bootedAt: now, checkedAt: now,
+  blueScreens: { count: 0 }, powerLosses: { count: 17, last: now }, diskErrors: { count: 0 }, appCrashes: { count: 0 } }, "Signature",
+  [{ sensors: { head: 115, media: 105, humidity: 71, raw: "HDT-115; MDT-105; PJM-000; HDV-096; HMD-071;", at: now, verdict: { raw: "00000" } } }]);
+const healthText = flatten(app.openCard(healthNode)).replace(/\s+/g, " ");
+for (const expected of ["Santé du PC", "OK", "Intel Core i5-12600H · 12 cœurs", "49 % de 16 Go", "423.2 Go libres sur 473", "Meilleures performances", "Sur 30 jours", "17 Coupures ou blocages", "Capteurs de l'imprimante", "Son avis", "tout va bien", "115 Tête", "71 Humidité", "Les 2 autres capteurs", "Capteur de bourrage 0", "Tension de la tête 96"]) {
+  if (!healthText.includes(expected)) throw new Error(`missing from the health card: ${expected} in ${healthText}`);
+}
+const printerList = app.printersCell("B", [printer({ name: "DP-DS620", driver: "DP-DS620", dnp: { statusCode: 1300, mediaRemaining: 212, media: "MT00301", firmware: "DS620 04.31", sensors: { head: 140, media: 118, humidity: 64 } } })], [], null, null);
+const findCard = (node) => node?.dataset?.card ? node : (node?.children || []).map(findCard).find(Boolean);
+const printerText = flatten(app.openCard(findCard(printerList))).replace(/\s+/g, " ");
+for (const expected of ["DP-DS620", "Bourrage papier (1300)", "212", "MT00301", "DS620 04.31", "140 Tête"]) {
+  if (!printerText.includes(expected)) throw new Error(`missing from the printer card: ${expected} in ${printerText}`);
+}
+same(flatten(app.titleCard("Pilote\nVersion : 1.2")).replace(/\s+/g, " ").trim(), "Pilote Version 1.2", "any other tooltip");
+
+// Network fine: the connection and its latency, and how old the news is.
+const goodNet = flatten(app.boothRow({ boothId: "NET", type: "Signature", online: true, ageSeconds: 180, receivedAt: now,
+  status: { agentVersion: "1.74.0", internet: true, network: { type: "ethernet", latencyMs: 26, packetLoss: 0, failedHeartbeats: 0 } } })).replace(/\s+/g, " ");
+if (!goodNet.includes("Câble · 26 ms") || !goodNet.includes("il y a 3 min")) throw new Error(`network fine: ${goodNet}`);
 
 // What the server keeps of the sensors (lib/sensor-history.js).
 const reading = (sec, head, verdict = "00000", skew = 0) => ({
