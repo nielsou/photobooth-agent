@@ -231,7 +231,7 @@ const collect = (node) => { if (node?.className === "late") late.push(flatten(no
 collect(document.getElementById("booths"));
 if (!late.includes("Stickers")) throw new Error(`stickers not in orange: ${late}`);
 for (const removed of ["Pare-feu", "Pilote DP-DS620", "Mode kiosque", "Nettoyage", "Prête", "réglages forcés", "Plein écran", "introuvable", "Appareil photo non détecté", "LumaBooth a planté"]) {
-  if (rows.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
+  if (cells.includes(removed)) throw new Error(`should not be in the booth rows: ${removed}`);
 }
 
 const stats = flatten(document.getElementById("stats")).replace(/\s+/g, " ");
@@ -384,7 +384,8 @@ same(flatten(app.titleCard("Pilote\nVersion : 1.2")).replace(/\s+/g, " ").trim()
 
 // Network fine: the connection and its latency, and how old the news is.
 const goodNet = flatten(app.boothRow({ boothId: "NET", type: "Signature", online: true, ageSeconds: 180, receivedAt: now,
-  status: { agentVersion: "1.74.0", internet: true, network: { type: "ethernet", latencyMs: 26, packetLoss: 0, failedHeartbeats: 0 } } })).replace(/\s+/g, " ");
+  status: { agentVersion: "1.74.0", internet: true, camera: { expected: "ZV-1F", present: ["ZV-1F"], ok: true }, network: { type: "ethernet", latencyMs: 26, packetLoss: 0, failedHeartbeats: 0 } } })).replace(/\s+/g, " ");
+if (!goodNet.includes("ZV-1F") || goodNet.includes("Branchée")) throw new Error(`camera fine: one badge with its name: ${goodNet}`);
 if (!goodNet.includes("Câble · 26 ms") || !goodNet.includes("il y a 3 min")) throw new Error(`network fine: ${goodNet}`);
 
 // What the server keeps of the sensors (lib/sensor-history.js).

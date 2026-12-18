@@ -300,7 +300,11 @@ tr.offline .mark, tr.offline .late { color: var(--muted); }
 .sensor-error { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--error); opacity: 0.8; pointer-events: none; }
 /* Booths table: a tap opens the details (phones have no hover). */
 #booths [title]:not(tr):not([title=""]), #booths .card-trigger { cursor: pointer; }
-#tip.tapped { pointer-events: auto; padding: 14px 16px; border-radius: 12px; width: max-content; box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); }
+/* A tapped card: centered over a dimmed page, closed by its cross or a tap outside. */
+#tip.tapped { pointer-events: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 18px 20px 16px; border-radius: 14px; width: max-content; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.45), 0 16px 40px rgb(0 0 0 / 0.35); }
+#tip.tapped .card-head { padding-right: 30px; }
+.card-close { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 20px; line-height: 30px; cursor: pointer; }
+.card-close:hover { color: var(--text); }
 .card { display: grid; gap: 12px; min-width: 240px; font-size: 13px; line-height: 1.35; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 15px; font-weight: 600; }
 .card-section { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
@@ -329,12 +333,12 @@ tr.offline .mark, tr.offline .late { color: var(--muted); }
 .card .card-checks { font-size: 12px; gap: 6px; }
 .card .card-checks li { flex-wrap: wrap; white-space: normal; }
 .card .card-checks .card-note { flex-basis: 100%; white-space: pre-line; padding-left: 16px; }
-#tip.tapped { max-height: calc(100vh - 16px); overflow: auto; }
+#tip.tapped { max-height: calc(100vh - 32px); overflow: auto; }
 .card-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .card-problems li { padding: 5px 9px; border-radius: 6px; font-weight: 600; }
 .card-problems li.bad { color: var(--bad); background: var(--bad-bg); }
 .card-problems li.warn { color: var(--warn); background: var(--warn-bg); }
-@media (max-width: 480px) { .card-tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } #tip.tapped { width: auto; } }
+@media (max-width: 480px) { .card-tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } #tip.tapped { width: calc(100vw - 24px); } }
 #tip { max-width: min(440px, calc(100vw - 16px)); position: fixed; z-index: 10; pointer-events: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
 #tip[hidden] { display: none; }
 .since { font-size: 12px; white-space: nowrap; }

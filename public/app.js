@@ -1066,14 +1066,18 @@ function cameraCell(camera, popupShown) {
     const seen = asList(camera && camera.present);
     return el("span", { class: "hint", title: `Vue par Windows : ${seen.join(", ") || "aucune"}` }, "Jamais utilisée par LumaBooth");
   }
-  const title = [
-    `Caméra du booth : ${camera.expected}`,
-    `Vue par Windows : ${asList(camera.present).join(", ") || "aucune"}`,
-    camera.ok ? null : "Ouvrir le booth et allumer la caméra, puis relancer LumaBooth.",
-    popupShown === "camera" ? `Popup « ${POPUP_LABELS.camera} » à l'écran de la borne` : null,
-  ].filter(Boolean).join("\n");
-  return el("ul", { class: "printers", title },
-    el("li", {}, badge(camera.ok ? "Branchée" : "Absente", camera.ok ? "ok" : "bad"), el("span", {}, camera.expected)));
+  // Fine: one badge, the camera's name; the details on a tap.
+  const card = () => el("div", { class: "card" },
+    el("div", { class: "card-head" }, "Caméra", badge(camera.ok ? "Branchée" : "Absente", camera.ok ? "ok" : "bad")),
+    camera.ok ? null : problemList(["Ouvrir le booth et allumer la caméra, puis relancer LumaBooth"], []),
+    cardSection("Appareil", cardRows([
+      ["Utilisé par LumaBooth", camera.expected],
+      ["Vu par Windows", asList(camera.present).join(", ") || "aucun"],
+      popupShown === "camera" && ["Popup", `« ${POPUP_LABELS.camera} » à l'écran de la borne`],
+    ])));
+  return withCard(el("div", { class: "card-trigger" },
+    camera.ok ? badge(camera.expected, "ok")
+      : el("ul", { class: "printers" }, el("li", {}, badge("Absente", "bad"), el("span", {}, camera.expected)))), card);
 }
 
 function boothRow(booth) {
@@ -1897,8 +1901,14 @@ $("booths").addEventListener("click", (event) => {
   if (!target) return;
   const card = detailCards.has(target) ? detailCards.get(target)() : titleCard(target.title);
   if (!card) return;
-  placeTip(event, card);
-  $("tip").classList.add("tapped");
+  // In the middle of the screen, with a cross to close it.
+  const tip = $("tip");
+  const close = el("button", { type: "button", class: "card-close", ariaLabel: "Fermer", onclick: () => { tipFromTap = false; tip.classList.remove("tapped"); hideTip(); } }, "×");
+  tip.replaceChildren(close, card);
+  tip.classList.add("tapped");
+  tip.style.left = "";
+  tip.style.top = "";
+  tip.hidden = false;
   tipFromTap = true;
   event.stopPropagation();
 });
