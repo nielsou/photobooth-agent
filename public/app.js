@@ -166,32 +166,6 @@ function isPrinterInTrouble(p, popupShown = null) {
 }
 
 // Prints left and print queue, in one badge: the worst of the two gives the color.
-function supplyView(p, key, done = false) {
-  const media = done ? { label: "Terminé", kind: "muted", title: "Impressions incluses utilisées" } : mediaState(p.dnp);
-  const queue = queueState(p);
-  if (done) queue.kind = "muted";
-  const kind = ["bad", "warn", "ok", "muted"].find((k) => k === media?.kind || k === queue.kind);
-  // "150 / 4": prints left / waiting in the queue; said in full in its tooltip.
-  const count = Number(p.queueJobs) || 0;
-  const left = done ? "Terminé" : Number.isFinite(p.dnp?.mediaRemaining) ? String(p.dnp.mediaRemaining) : media?.label === "Ne répond pas" ? null : "?";
-  const label = !media ? queue.label[0].toUpperCase() + queue.label.slice(1)
-    : left === null ? media.label : `${left} / ${count}${queue.stuck ? " · bloquée" : ""}`;
-  const said = [
-    Number.isFinite(p.dnp?.mediaRemaining) ? `${p.dnp.mediaRemaining} tirage${p.dnp.mediaRemaining > 1 ? "s" : ""} restant${p.dnp.mediaRemaining > 1 ? "s" : ""}` : done ? "Impressions incluses utilisées" : media ? media.label : null,
-    count ? `${count} impression${count > 1 ? "s" : ""} en file${queue.stuck ? `, bloquée depuis ${formatDuration(queue.oldest)}` : ""}` : "file vide",
-    media?.title,
-  ].filter(Boolean).join("\n");
-  const pill = tipBadge(label, kind, said);
-
-  if (queue.jobs.length === 0) return pill;
-
-  const details = el("details", { class: "jobs" },
-    el("summary", {}, pill),
-    el("ul", {}, ...queue.jobs),
-  );
-  details.dataset.key = key;
-  return details;
-}
 
 function queueState(p) {
   const count = Number(p.queueJobs) || 0;
@@ -250,43 +224,46 @@ function printerReady(p) {
 
 // How long a DNP printer has been in trouble ("depuis 12 min"). `since` is
 // what the server saw; already there when the booth came on: "au moins".
+// "depuis 12 min": how long the printer has been in this error.
 function statusSince(code, since) {
   if (!since || since.code !== code || code < 1000) return null;
   const seconds = Math.max(0, Math.round((Date.now() - Date.parse(since.since)) / 1000));
-  return el("span", { class: "hint since", title: `Depuis le ${formatDate(since.since)}${since.atLeast ? " ou avant" : ""}` },
-    `depuis ${since.atLeast ? "au moins " : ""}${seconds < 60 ? "1 min" : formatDuration(seconds)}`);
+  return `depuis ${since.atLeast ? "au moins " : ""}${seconds < 60 ? "1 min" : formatDuration(seconds)} (le ${formatDate(since.since)}${since.atLeast ? " ou avant" : ""})`;
 }
 
 // The printer's name carries its state: green when all is well, and then
 // nothing else is said. What does not prevent printing ("Veille",
 // "Impression") is in the tooltip; a problem has its own badge beside it.
 // `strip`: the secondary printer badge, on the line of the main printer.
+// One small badge per printer: "46 / 0" (prints left / in the queue), "KO"
+// when something is wrong, "Terminé" once the included prints are used up.
+// The name, the queue and the reason are in its card.
 function printersCell(boothId, printers, strip, stripMain, since, popupShown = null) {
   const list = shownPrinters(printers);
 
   if (list.length === 0) return el("div", { class: "printer-notes" }, el("span", { class: "hint" }, "Aucune"), ...strip);
 
-  const main = Math.max(0, list.findIndex((p) => p.name === stripMain));
-
-  return el("ul", { class: "printers" }, ...list.map((p, i) => {
+  return el("ul", { class: "printers" }, ...list.map((p) => {
     const problems = printerProblems(p);
     const done = kitDone(p, popupShown);
+    const media = done ? null : mediaState(p.dnp);
+    const queue = queueState(p);
+    const count = Number(p.queueJobs) || 0;
 
-    const trouble = done ? [["Impressions terminées", "muted"]] : problems.filter(([, s]) => s === "bad" || s === "warn");
-    const kind = done ? "muted" : trouble.some(([, s]) => s === "bad") ? "bad" : trouble.length ? "warn"
-      : p.connected === true ? "ok" : "muted";
+    const trouble = done ? [] : problems.filter(([, s]) => s === "bad" || s === "warn");
+    const bad = !done && (p.connected === false || trouble.some(([, s]) => s === "bad") || media?.kind === "bad" || queue.stuck);
+    const warn = trouble.length > 0 || media?.kind === "warn" || count > 0;
+    const kind = done ? "muted" : bad ? "bad" : warn ? "warn" : p.connected === true || media ? "ok" : "muted";
 
-    // Two lines on phones (name + state / prints left + queue), one on desktop.
+    const left = p.dnp?.mediaRemaining;
+    const label = done ? "Terminé" : bad ? "KO"
+      : Number.isFinite(left) ? `${left} / ${count}`
+      : count ? `${count} en file` : "OK";
+
+    const sinceText = done ? null : statusSince(p.dnp?.statusCode, since);
     return el("li", {},
-      el("div", { class: "printer-line" },
-        withCard(el("span", { class: `badge ${kind} printer-name card-trigger` }, p.name || "?"), () => printerCard(p, problems, kind)),
-        ...trouble.map(([label, severity]) => badge(label, severity)),
-        done ? null : statusSince(p.dnp?.statusCode, since),
-      ),
-      el("div", { class: "printer-line" },
-        p.connected === false ? null : supplyView(p, `${boothId}|${p.name}`, done),
-        ...(i === main ? strip : []),
-      ),
+      withCard(el("span", { class: `badge ${kind} card-trigger` }, label),
+        () => printerCard(p, problems, kind, { done, since: sinceText, jobs: queue.jobs })),
     );
   }));
 }
@@ -1941,11 +1918,15 @@ function healthCard(h, bad, warn, sensors, recent) {
     h.checkedAt ? el("p", { class: "card-note" }, `Relevé ${shortDate(h.checkedAt)}`) : null);
 }
 
-function printerCard(p, problems, kind) {
+function printerCard(p, problems, kind, extra = {}) {
   const d = p.dnp || {};
   const queue = Number(p.queueJobs) || 0;
+  const jobs = asList(extra.jobs);
   return el("div", { class: "card" },
-    el("div", { class: "card-head" }, p.name || "Imprimante", badge(kind === "ok" ? "OK" : kind === "muted" ? "—" : "À voir", kind)),
+    el("div", { class: "card-head" }, p.name || "Imprimante",
+      badge(extra.done ? "Terminé" : kind === "ok" ? "OK" : kind === "muted" ? "—" : kind === "bad" ? "KO" : "À voir", kind)),
+    extra.done ? el("p", { class: "card-note" }, "Impressions incluses utilisées") : null,
+    extra.since ? el("p", { class: "card-note" }, `Dans cet état ${extra.since}`) : null,
     problemList(problems.filter(([, s]) => s === "bad").map(([l]) => l), problems.filter(([, s]) => s === "warn").map(([l]) => l)),
     cardSection("Imprimante", cardRows([
       ["Branchée", p.connected === false ? "✗ Non" : `✓ ${p.connection === "usb" ? "USB" : p.connection || "Oui"}`],
@@ -1957,6 +1938,7 @@ function printerCard(p, problems, kind) {
       d.firmware && ["Firmware", d.firmware],
       p.default && ["Windows", "★ Imprimante par défaut"],
     ])),
+    jobs.length ? cardSection("En file", el("ul", { class: "card-jobs" }, ...jobs)) : null,
     sensorsSection(d.sensors));
 }
 

@@ -222,14 +222,12 @@ for (const hidden of ["dslrBooth 7.49.3.1 · Luma 1.2 · Agent 1.16", "COM7", "S
 }
 if (!cells.includes("Imprimante secondaire (bandelettes) pas prête") || cells.includes("Secondaire KO")) throw new Error("secondary printer: a Programmes line");
 if (cells.includes("Retirer") || cells.includes("Retrouvée")) throw new Error("no more remove / stolen buttons");
-const titles = [];
-const collectTitles = (node) => { if (node?.title) titles.push(node.title); for (const child of node?.children || []) collectTitles(child); };
-collectTitles(document.getElementById("booths"));
-if (!titles.some((t) => t.startsWith("12 tirages restants\n2 impressions en file"))) throw new Error(`the print badge says it in full: ${titles.filter((t) => t.includes("tirage")).join(" | ")}`);
+// The printer cell is one badge per printer; its name and queue are in the card.
+if (!cells.includes("KO") || cells.includes("a.jpg") || !rows.includes("a.jpg")) throw new Error("a printer in error is one KO badge, its queue in the card");
 for (const expected of ["Programmes", "Smart Flash", "Port COM7", "Network", "Réseau Salle", "Signal Wi-Fi 35 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the cards: ${expected} in ${tapped.join(" | ").slice(0, 1500)}`);
 }
-for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "12 / 2", "dslrBooth 7.49.3.1", "LumaBooth 1.2", "Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
+for (const expected of ["Pilote Other : erreur", "Vidéo d'accueil (dslrBooth) : erreur", "Notepad++ & Chrome 158.0.8127.89", "X : installation en erreur", "dslrBooth 7.49.3.1", "LumaBooth 1.2", "Agent 1.16", "depuis 12 min", "Vidéo, Polices & Stickers : pas d'info", "IP 203.0.113.7 · Livebox-TEST · Lille", "✗ Disque plein (3.2 Go libres)", "✗ Écran bleu", "! Disque usé à 80 %", "! Mémoire pleine à 93 %"]) {
   if (!rows.includes(expected)) throw new Error(`missing from the booth rows: ${expected}`);
 }
 const late = [];
@@ -373,8 +371,8 @@ const kitBooth = (left) => ({
   },
 });
 const kitRow = (left) => flatten(app.boothRow(kitBooth(left))).replace(/\s+/g, " ");
-if (!kitRow(2).includes("Impressions terminées") || kitRow(2).includes("bloquée") === false || kitRow(2).includes("(1200)")) throw new Error(`kit finished row: ${kitRow(2)}`);
-if (!kitRow(120).includes("(1200)")) throw new Error("a ribbon end with 120 prints left is still an error");
+if (!kitRow(2).includes("Impressions terminées") || !kitRow(2).includes("Terminé") || kitRow(2).includes("KO") || kitRow(2).includes("(1200)")) throw new Error(`kit finished row: ${kitRow(2)}`);
+if (!kitRow(120).includes("KO")) throw new Error("a ribbon end with 120 prints left is still an error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 2 }] }), "", "Cinebooth 150 prints used up: no error");
 same(last({ printerAlert: "finished", dnpDevices: [{ statusCode: 1200, mediaRemaining: 120 }] }), "1200", "ribbon end with prints left: still an error");
 

@@ -175,6 +175,8 @@ button.small { font-size: 12px; padding: 3px 8px; color: var(--muted); }
 .jobs summary { cursor: pointer; list-style: none; display: inline-block; }
 .jobs summary::-webkit-details-marker { display: none; }
 .jobs ul { margin: 6px 0 2px; padding-left: 18px; color: var(--muted); font-size: 12px; }
+.card-jobs { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.printers { display: flex; flex-wrap: wrap; gap: 4px; }
 .star { color: #f5b301; }
 
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; font-size: 10px; line-height: 1.3; }
