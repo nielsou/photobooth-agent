@@ -1312,7 +1312,7 @@ async function refresh() {
     const booths = data.booths || [];
     const online = booths.filter((b) => b.online).length;
     const troubled = booths
-      .filter((b) => b.online)
+      .filter((b) => b.online && b.type !== "Station mère")
       .flatMap((b) => shownPrinters(b.status?.printers).map((p) => [p, b.status?.printerAlert]))
       .filter(([p, popupShown]) => isPrinterInTrouble(p, popupShown)).length;
 
