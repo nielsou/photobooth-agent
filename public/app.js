@@ -1235,7 +1235,7 @@ function boothRow(booth) {
     state.classList.add("keep");
   }
 
-  return el("tr", {
+  const row = el("tr", {
     class: booth.online ? "" : "offline",
     title: booth.online ? "" : `Hors ligne : dernières infos reçues le ${formatDate(booth.receivedAt)}`,
   },
@@ -1263,6 +1263,40 @@ function boothRow(booth) {
       ]),
     labelledCell("Santé PC", {}, healthCell(s.health, booth.type, s.dnpDevices)),
   );
+  // On a phone, each cell is only a dot of its color, which opens its card.
+  [...row.children].slice(1).forEach((td, i) => td.append(phoneDot(td, PHONE_COLUMNS[i])));
+  return row;
+}
+
+// On a phone: one line per booth, one colored dot per column (the worst badge
+// of the cell); a tap on the dot opens the same card as on a computer.
+const PHONE_COLUMNS = ["Network", "Smart Flash", "Caméra", "Imprimantes", "Programmes", "Santé PC"];
+const DOT_KINDS = ["bad", "warn", "ok", "muted"];
+function phoneDot(td, column) {
+  if (td.classList.contains("na")) return el("span", { class: "phone-dot none", ariaLabel: `${column} : N/A` });
+  const kinds = new Set();
+  let trigger = null;
+  let phoneTrigger = null;
+  let titled = null;
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    const classes = String(node.className || "").split(/\s+/);
+    if (classes.includes("badge")) for (const k of DOT_KINDS) if (classes.includes(k)) kinds.add(k);
+    if (node.dataset?.card) {
+      if (classes.includes("phone-only")) phoneTrigger ||= node;
+      else trigger ||= node;
+    }
+    if (node.title && !titled) titled = node;
+    for (const child of node.children || []) walk(child);
+  };
+  walk(td);
+  const kind = DOT_KINDS.find((k) => kinds.has(k)) || "muted";
+  const label = { bad: "en erreur", warn: "à surveiller", ok: "OK", muted: "inconnu" }[kind];
+  const dot = el("span", { class: `phone-dot ${kind}`, ariaLabel: `${column} : ${label}` });
+  const source = phoneTrigger || trigger;
+  if (source && detailCards.has(source)) return withCard(dot, detailCards.get(source));
+  if (titled) dot.title = titled.title;
+  return dot;
 }
 
 // Marked as stolen (lib/stolen-booths.js): where it reported from since then.

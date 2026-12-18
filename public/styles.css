@@ -357,28 +357,35 @@ body.card-open { overflow: hidden; }
   .history-axis > :first-child, .history-axis > .num { display: none; }
 }
 
-/* Phones: one card per booth, only the online ones unless asked; each cell is
-   a line with its column's name. The mother station shows its network and PC. */
+/* Phones: one line per booth, only the online ones unless asked; each column
+   is a dot of its color, a tap on it opens its card. */
 .show-offline { display: none; }
 .phone-only { display: none; }
+.phone-dot { display: none; }
 @media (max-width: 700px) {
   #fleet { overflow: visible; }
-  #fleet table, #fleet tbody, #fleet tr, #fleet td { display: block; }
-  #fleet thead { display: none; }
-  #fleet tr { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  #fleet table, #fleet thead, #fleet tbody, #fleet tr, #fleet td, #fleet th { display: block; }
+  #fleet tr { display: grid; grid-template-columns: minmax(0, 1fr) repeat(6, 34px); align-items: center; gap: 0 2px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
   #fleet tbody tr:last-child { border-bottom: 0; }
+  #fleet thead tr { padding-top: 4px; padding-bottom: 4px; }
+  #fleet th { padding: 0; border: 0; background: none; font-size: 0; text-align: center; }
+  #fleet th::after { content: attr(data-short); font-size: 11px; color: var(--muted); font-weight: 500; }
+  #fleet th.col-booth { text-align: left; }
   #fleet td { padding: 0; border: 0; min-width: 0; }
-  #fleet td.booth { grid-column: 1; font-size: 16px; white-space: normal; }
-  #fleet td.nowrap { grid-column: 2; text-align: right; }
-  #fleet td.nowrap .network { justify-content: flex-end; }
-  #fleet td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 96px 1fr; align-items: start; gap: 10px; }
-  #fleet td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 13px; line-height: 24px; }
-  #fleet td.na { display: none; }
-  #fleet td.printers-cell { min-width: 0; }
+  #fleet td.booth { font-size: 15px; white-space: normal; line-height: 1.25; }
+  #fleet td.booth .booth-type { font-size: 11px; }
+  #fleet td:not(.booth) > :not(.phone-dot) { display: none; }
   #fleet tbody tr.offline td:first-child { box-shadow: none; }
   #fleet tr.offline { box-shadow: inset 3px 0 0 var(--bad); }
   #fleet:not(.with-offline) tr.offline { display: none; }
-  #fleet .desk-only { display: none; }
-  #fleet .phone-only { display: inline-block; }
+  #fleet .phone-dot { display: flex; align-items: center; justify-content: center; width: 34px; height: 36px; cursor: pointer; }
+  #fleet .phone-dot::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }
+  #fleet .phone-dot.ok::before { background: var(--ok); }
+  #fleet .phone-dot.warn::before { background: var(--warn); }
+  #fleet .phone-dot.bad::before { background: var(--bad); }
+  #fleet .phone-dot.muted::before { background: var(--border); }
+  #fleet .phone-dot.none { cursor: default; }
+  #fleet .phone-dot.none::before { width: 10px; height: 2px; border-radius: 1px; background: var(--border); }
+  #fleet tr.offline .phone-dot::before { opacity: 0.45; }
   .show-offline:not([hidden]) { display: block; width: 100%; margin-top: 10px; }
 }
