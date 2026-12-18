@@ -1098,6 +1098,18 @@ function Test-PopupHelperRunning {
         Where-Object { $_.CommandLine -like "*$AgentDir\popup.ps1*" })
 }
 
+# At every heartbeat: the helper was only started with the agent or with a new
+# problem, so one that had stopped left the current popup unseen.
+$PopupHelperNextTry = Get-Date
+
+function Restore-PopupHelper {
+    param($Status)
+
+    if ("$($Status.popupHelper)" -in "", "Running" -or (Get-Date) -lt $script:PopupHelperNextTry) { return }
+    $script:PopupHelperNextTry = (Get-Date).AddMinutes(2)
+    try { Start-PopupHelper } catch { Write-Log "Popup helper start error: $($_.Exception.Message)" }
+}
+
 function Start-PopupHelper {
     if (Test-PopupHelperRunning) { return }
 
@@ -5336,6 +5348,7 @@ while ($true) {
 
     try {
         if ($Status) { Update-PrinterAlert -Status $Status }
+        if ($Status) { Restore-PopupHelper -Status $Status }
     }
     catch {
         Write-Log "Paper alert error: $($_.Exception.Message)"

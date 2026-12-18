@@ -17,10 +17,20 @@ param(
 $ErrorActionPreference = "Continue"
 $AlertFile = "$AgentDir\alert.json"
 
-# One helper per session.
+# One helper per session. After an update, the previous one starts this one just
+# before it ends: leave it the time to, or nobody would show the popups any more
+# (SIGNATURE-4, 2026-12-17).
 $CreatedNew = $false
 $Mutex = New-Object System.Threading.Mutex($true, "Local\PhotoboothAgentPopup", [ref]$CreatedNew)
-if (-not $CreatedNew) { exit }
+if (-not $CreatedNew) {
+    $Mine = $false
+    try { $Mine = $Mutex.WaitOne(15000) }
+    catch {
+        $Cause = $_.Exception
+        while ($Cause) { if ($Cause -is [System.Threading.AbandonedMutexException]) { $Mine = $true }; $Cause = $Cause.InnerException }
+    }
+    if (-not $Mine) { exit }
+}
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
@@ -644,6 +654,7 @@ $Timer.Add_Tick({
         # Updated by the agent's self-update: restart on the new version.
         if ((Get-Item $PSCommandPath).LastWriteTimeUtc -ne $State.ScriptTime) {
             $Mutex.ReleaseMutex()
+            $Mutex.Dispose()
             Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -AgentDir `"$AgentDir`""
             $Window.Dispatcher.InvokeShutdown()
             return
