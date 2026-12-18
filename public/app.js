@@ -733,14 +733,9 @@ function videoCheck(video, software) {
   if (!video) return null;
   const targets = asList(video.targets);
   if (targets.length === 0) return { ok: false, text: "Vidéo d'accueil : LumaBooth introuvable" };
-  const title = [
-    ...targets.map((t) => `${t.ok ? "OK" : "ERREUR"} ${t.path}${t.error ? " : " + t.error : ""}`),
-    // 1.50.0: where LumaBooth keeps its voice packs, and which ones are there.
-    video.folder ? `Packs de voix : ${video.folder}` : null,
-    asList(video.voices).length ? `Installés : ${asList(video.voices).join(", ")}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  // Where the video was put (LumaBooth reads it from a voice pack folder: a
+  // detail the card does not need).
+  const title = targets.map((t) => `${t.ok ? "OK" : "ERREUR"} ${t.path}${t.error ? " : " + t.error : ""}`).join("\n");
   // The copy can succeed in a folder the booth software never reads: until
   // 1.50.0 the video went to the dslrBooth profile on booths running
   // LumaBooth, and the dashboard still showed it green.
